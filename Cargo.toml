@@ -1,0 +1,11 @@
+[package]
+name = "yt-clean-pro"
+version = "1.0.0"
+edition = "2021"
+description = "Native Windows Rust desktop launcher for Ad-Free YouTube with Google Account login and 3-layer MV3 adblock engine."
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

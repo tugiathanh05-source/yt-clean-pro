@@ -1,0 +1,9 @@
+# Private user profile (Google cookies/sessions) — NEVER commit!
+profile/
+profile_*/
+
+# Build artifacts & local runtime logs
+target/
+*.log
+yt-clean-pro.exe
+Cargo.lock

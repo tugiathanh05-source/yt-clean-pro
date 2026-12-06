@@ -1,0 +1,19 @@
+HƯỚNG DẪN SỬ DỤNG YT CLEAN PRO (YOUTUBE KHÔNG QUẢNG CÁO)
+========================================================
+
+1. CÁCH CÀI & CHẠY (KHÔNG CẦN CÀI PHẦN MỀM PHỤ, CHỈ CẦN MÁY CÓ CHROME HOẶC EDGE)
+-------------------------------------------------------------------------------
+Bước 1: Giải nén toàn bộ file ZIP này ra 1 thư mục cố định (VD: `D:\YT-Clean-Pro`).
+Bước 2: Nháy đúp `Tao_Icon_Desktop.bat` để tự tạo 2 biểu tượng đẹp ngoài màn hình Desktop:
+        - `YT Clean Pro`   (Mở YouTube không quảng cáo)
+        - `YT Music Clean` (Mở YouTube Music không quảng cáo)
+Bước 3: Nháy đúp `YT Clean Pro` ngoài Desktop (hoặc mở trực tiếp `yt-clean-pro.exe`).
+
+2. ĐĂNG NHẬP & ĐIỀU KHIỂN
+-------------------------
+- Có thể bấm **Đăng nhập** tài khoản Google ngay trong cửa sổ YouTube để đồng bộ kênh đã đăng ký & lịch sử (đăng nhập 1 lần là tự nhớ, lưu riêng trong thư mục `profile\`).
+- Góc dưới bên trái cửa sổ YouTube có nút nhỏ **`YT Clean [số QC đã chặn]`** — bấm vào để bật/tắt nhanh:
+  * Chặn quảng cáo 3 lớp
+  * Tự bỏ qua đoạn quảng cáo nhà tài trợ (SponsorBlock)
+  * Chống tự dừng nhạc ("Video đã tạm dừng. Tiếp tục xem?")
+  * Ẩn mục YouTube Shorts

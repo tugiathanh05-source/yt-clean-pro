@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "name": "YT Clean Pro (Rust Desktop Engine)",
+  "version": "1.0.0",
+  "description": "Chặn quảng cáo YouTube 3 lớp, tự bỏ qua nhà tài trợ (SponsorBlock), chống tự dừng video & ẩn Shorts.",
+  "permissions": [
+    "declarativeNetRequest",
+    "storage"
+  ],
+  "host_permissions": [
+    "*://*.youtube.com/*",
+    "*://*.doubleclick.net/*",
+    "*://*.googlesyndication.com/*",
+    "*://sponsor.ajay.app/*"
+  ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "yt_ad_rules",
+        "enabled": true,
+        "path": "rules/ad_block_rules.json"
+      }
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.youtube.com/*"
+      ],
+      "js": [
+        "src/inject_main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.youtube.com/*"
+      ],
+      "js": [
+        "src/content.js"
+      ],
+      "css": [
+        "src/cosmetic.css"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_title": "YT Clean Pro",
+    "default_popup": "src/popup.html"
+  }
+}

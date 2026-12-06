@@ -1,0 +1,30 @@
+/* Layer 3: Cosmetic Ad Hiding + Optional Shorts Hiding */
+
+ytd-ad-slot-renderer,
+ytd-in-feed-ad-layout-renderer,
+ytd-banner-promo-renderer,
+ytd-promoted-sparkles-web-renderer,
+ytd-promoted-sparkles-text-search-renderer,
+ytd-display-ad-renderer,
+ytd-companion-slot-renderer,
+ytd-action-companion-ad-renderer,
+ytd-statement-banner-renderer,
+ytd-brand-video-singleton-renderer,
+ytd-primetime-promo-renderer,
+ytd-mealbar-promo-renderer,
+#player-ads,
+#masthead-ad,
+.ytp-ad-overlay-container,
+.ytp-ad-text-overlay,
+.ytp-ad-module .ytp-ad-image-overlay,
+.ytd-merch-shelf-renderer {
+  display: none !important;
+}
+
+/* Optional: Hide YouTube Shorts when user toggles "Ẩn Shorts" */
+html.ytclean-hide-shorts ytd-reel-shelf-renderer,
+html.ytclean-hide-shorts ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]),
+html.ytclean-hide-shorts ytd-mini-guide-entry-renderer[aria-label="Shorts"],
+html.ytclean-hide-shorts ytd-guide-entry-renderer a[title="Shorts"] {
+  display: none !important;
+}

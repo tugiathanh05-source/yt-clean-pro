@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YT Clean Pro</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header class="hdr">
+      <div class="title">YT Clean Pro</div>
+      <div class="sub">Rust Desktop Ad-Free Engine</div>
+    </header>
+
+    <div class="stat-box">
+      <div class="stat-label">Quảng cáo / Nhà tài trợ đã chặn</div>
+      <div id="blockedCount" class="stat-num">0</div>
+    </div>
+
+    <div class="toggles">
+      <label class="row">
+        <span>Bật chặn quảng cáo 3 lớp</span>
+        <input id="enabled" type="checkbox" checked />
+      </label>
+      <label class="row">
+        <span>Tự bỏ qua nhà tài trợ (SponsorBlock)</span>
+        <input id="sponsorBlock" type="checkbox" checked />
+      </label>
+      <label class="row">
+        <span>Chống tự dừng nhạc ("Tiếp tục xem?")</span>
+        <input id="antiPause" type="checkbox" checked />
+      </label>
+      <label class="row">
+        <span>Ẩn mục YouTube Shorts</span>
+        <input id="hideShorts" type="checkbox" />
+      </label>
+    </div>
+
+    <button id="resetStats" type="button" class="btn">Đặt lại bộ đếm</button>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
