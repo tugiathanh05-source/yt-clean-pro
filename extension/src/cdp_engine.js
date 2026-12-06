@@ -33,16 +33,32 @@
   }
 
   let settings = loadSettings();
-  function saveSettings() {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
-    } catch (_) {}
+  let saveTimer = null;
+  function saveSettings(immediate) {
+    if (immediate) {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+      } catch (_) {}
+      return;
+    }
+    if (!saveTimer) {
+      saveTimer = window.setTimeout(() => {
+        saveTimer = null;
+        try {
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+        } catch (_) {}
+      }, 3000);
+    }
   }
 
   function incrementBlocked(delta) {
     if (!delta || delta <= 0) return;
     settings.blockedCount = (settings.blockedCount || 0) + delta;
-    saveSettings();
+    saveSettings(false);
     const badgeEl = document.getElementById("ytclean-badge-count");
     if (badgeEl) badgeEl.textContent = String(settings.blockedCount);
   }
@@ -357,7 +373,7 @@
         inp.checked = Boolean(settings[key]);
         inp.addEventListener("change", () => {
           settings[key] = inp.checked;
-          saveSettings();
+          saveSettings(true);
           document.documentElement.classList.toggle("ytclean-hide-shorts", Boolean(settings.hideShorts));
         });
         lbl.appendChild(span);
@@ -429,7 +445,9 @@
   }
 
   function tick() {
-    ensureStyleAndUi();
+    if (!document.getElementById("ytclean-pill")) {
+      ensureStyleAndUi();
+    }
     if (!settings.enabled) return;
 
     const vid = getCurrentVideoId();
@@ -450,6 +468,11 @@
           player.classList.contains("ad-interrupting"))) ||
         document.querySelector(".ytp-ad-player-overlay, .ytp-ad-player-overlay-layout")
     );
+
+    // Save CPU/RAM when window is hidden and no ad is playing
+    if (document.hidden && !isAdShowing && !settings.antiPause) {
+      return;
+    }
 
     if (video && isAdShowing) {
       if (wasMutedBeforeAd === null) {
@@ -553,5 +576,5 @@
     true
   );
 
-  window.setInterval(tick, 200);
+  window.setInterval(tick, 500);
 })();

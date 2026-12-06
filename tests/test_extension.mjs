@@ -16,7 +16,8 @@ const sandbox = {
       setItem: (k, v) => { store[k] = String(v); }
     },
     addEventListener: () => {},
-    setInterval: () => 1
+    setInterval: () => 1,
+    setTimeout: () => 1
   },
   document: {
     documentElement: { classList: { toggle: () => {} }, appendChild: () => {} },

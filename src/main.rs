@@ -151,8 +151,8 @@ fn resolve_app_root() -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-// Launch directly with `--app=<youtube_url>` so Chrome binds the App Window origin to YouTube
-// (prevents Chrome from treating YouTube as out-of-scope of `about:blank` and popping new browser windows!).
+// Launch directly with `--app=<youtube_url>` and strict low-RAM Chrome flags
+// so YouTube stays inside 1 clean App window with minimal processes & bounded memory.
 fn build_browser_args(url: &str, profile_dir: &Path, debug_port: u16, headless: bool) -> Vec<String> {
     let mut args = vec![
         format!("--app={}", url),
@@ -160,9 +160,14 @@ fn build_browser_args(url: &str, profile_dir: &Path, debug_port: u16, headless: 
         format!("--remote-debugging-port={}", debug_port),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
-        "--disable-background-timer-throttling".to_string(),
-        "--disable-backgrounding-occluded-windows".to_string(),
-        "--disable-renderer-backgrounding".to_string(),
+        "--disable-extensions".to_string(),
+        "--disable-background-networking".to_string(),
+        "--disable-component-update".to_string(),
+        "--disable-sync".to_string(),
+        "--renderer-process-limit=2".to_string(),
+        "--disk-cache-size=52428800".to_string(),
+        "--media-cache-size=52428800".to_string(),
+        "--js-flags=--max-old-space-size=384".to_string(),
     ];
     if headless {
         args.push("--headless=new".to_string());
@@ -388,8 +393,13 @@ fn attach_adblock_to_target(
 ) -> io::Result<CdpSession> {
     let mut sess = CdpSession::connect(port, &target.ws_path)?;
 
-    // Layer 1: Native Chrome Network URL Blocker
-    sess.send_cmd("Network.enable", "{}")?;
+    // Layer 1: Native Chrome Network URL Blocker with ZERO RAM response buffering!
+    // CRITICAL: Setting maxTotalBufferSize/maxResourceBufferSize/maxPostDataSize = 0
+    // prevents Chrome DevTools from caching 1080p/4K video chunks in RAM (fixes OOM/RAM leak).
+    sess.send_cmd(
+        "Network.enable",
+        r#"{"maxTotalBufferSize":0,"maxResourceBufferSize":0,"maxPostDataSize":0}"#,
+    )?;
     let urls_json: Vec<String> = BLOCKED_URL_PATTERNS.iter().map(|u| json_escape(u)).collect();
     sess.send_cmd(
         "Network.setBlockedURLs",
@@ -536,16 +546,22 @@ fn run() -> Result<(), String> {
     );
     write_log(&app_root, &summary);
 
-    // Keep CDP sessions alive, drain incoming events non-blockingly, and attach to any new page targets
+    // Keep CDP sessions alive, drain incoming events non-blockingly, prune closed target IDs,
+    // and poll lightly every 2000ms for near-0% idle CPU.
     let mut consecutive_failures = 0u32;
     loop {
-        thread::sleep(Duration::from_millis(800));
+        thread::sleep(Duration::from_millis(2000));
         active_sessions.retain_mut(|s| s.drain_nonblocking());
 
         match http_get_local(debug_port, "/json") {
             Ok(body) => {
                 consecutive_failures = 0;
-                for target in parse_cdp_targets(&body) {
+                let live_targets = parse_cdp_targets(&body);
+                let live_id_set: HashSet<String> =
+                    live_targets.iter().map(|t| t.id.clone()).collect();
+                attached_ids.retain(|id| live_id_set.contains(id));
+
+                for target in live_targets {
                     if !attached_ids.contains(&target.id) {
                         if let Ok(sess) = attach_adblock_to_target(debug_port, &target, false) {
                             attached_ids.insert(target.id.clone());
@@ -623,6 +639,8 @@ mod tests {
         assert!(args.iter().any(|a| a == "--app=https://www.youtube.com/"));
         assert!(!args.iter().any(|a| a == "--app=about:blank"));
         assert!(args.iter().any(|a| a == "--remote-debugging-port=9222"));
+        assert!(args.iter().any(|a| a == "--renderer-process-limit=2"));
+        assert!(args.iter().any(|a| a == "--disable-extensions"));
     }
 
     #[test]
