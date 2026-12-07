@@ -30,6 +30,7 @@ import android.util.Base64
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -620,11 +621,21 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 CookieManager.getInstance().flush()
                 topBar.updateAccountLoggedIn(isGoogleSignedIn())
 
-                if (!isPopup && !AdBlockUrlFilter.isGoogleAuthUrl(url)) {
-                    injectEngine()
-                    syncAllPreferencesToEngine()
-                    if (!url.isNullOrBlank() && !prefs.incognitoMode && url.contains("youtube.com")) {
-                        prefs.lastUrl = url
+                val isAuth = AdBlockUrlFilter.isGoogleAuthUrl(url)
+                if (!isPopup) {
+                    if (isAuth) {
+                        quickBar.visibility = View.GONE
+                        topBar.clearSearchFocus()
+                        webView.requestFocus(View.FOCUS_DOWN)
+                    } else {
+                        if (activeTab == AppTab.HOME || activeTab == AppTab.MUSIC) {
+                            quickBar.visibility = View.VISIBLE
+                        }
+                        injectEngine()
+                        syncAllPreferencesToEngine()
+                        if (!url.isNullOrBlank() && !prefs.incognitoMode && url.contains("youtube.com")) {
+                            prefs.lastUrl = url
+                        }
                     }
                 }
             }
@@ -656,7 +667,10 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
-                val popupWebView = WebView(this@MainActivity)
+                val popupWebView = WebView(this@MainActivity).apply {
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                }
                 configureWebView(popupWebView, isPopup = true)
                 val dlg = AlertDialog.Builder(this@MainActivity)
                     .setView(popupWebView)
@@ -668,6 +682,11 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 oauthPopupDialog?.dismiss()
                 oauthPopupDialog = dlg
                 dlg.show()
+                dlg.window?.clearFlags(
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+                )
+                dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
                 val transport = resultMsg?.obj as? WebView.WebViewTransport
                 transport?.webView = popupWebView
                 resultMsg?.sendToTarget()
@@ -709,10 +728,13 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
 
     // --- SettingsActions Implementation ---
     override fun onGoogleLogin() {
+        topBar.clearSearchFocus()
         switchTab(
             AppTab.HOME,
             reloadUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F"
         )
+        webView.requestFocus(View.FOCUS_DOWN)
+        webView.requestFocusFromTouch()
         toast("Đang mở trang Đăng nhập Google an toàn...")
     }
 

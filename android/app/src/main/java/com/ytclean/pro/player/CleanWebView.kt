@@ -1,13 +1,16 @@
 package com.ytclean.pro.player
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.util.AttributeSet
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebView
 
 /**
- * Custom WebView that prevents Chromium from pausing HTML5 <video>/<audio>
- * when the Activity goes into background or the screen turns off.
+ * Custom WebView that:
+ * 1. Prevents Chromium from pausing HTML5 <video>/<audio> when screen turns off.
+ * 2. Guarantees immediate IME/keyboard focus transfer when tapping inputs (e.g. Google Email login).
  */
 class CleanWebView @JvmOverloads constructor(
     context: Context,
@@ -18,9 +21,22 @@ class CleanWebView @JvmOverloads constructor(
     @Volatile
     var keepPlayingInBackground: Boolean = true
 
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent?): Boolean {
+        if (event?.action == MotionEvent.ACTION_DOWN && !hasFocus()) {
+            requestFocus()
+            requestFocusFromTouch()
+        }
+        return super.onTouchEvent(event)
+    }
+
     override fun onWindowVisibilityChanged(visibility: Int) {
         if (keepPlayingInBackground && visibility != View.VISIBLE) {
-            // Spoof VISIBLE to Chromium renderer so media playback stays uninterrupted
             super.onWindowVisibilityChanged(View.VISIBLE)
         } else {
             super.onWindowVisibilityChanged(visibility)

@@ -199,6 +199,11 @@ class TopBarView(
         accountIcon.setColorFilter(if (loggedIn) UiKit.COLOR_ACCENT_GREEN else UiKit.COLOR_TEXT_PRIMARY)
     }
 
+    fun clearSearchFocus() {
+        searchInput.clearFocus()
+        hideKeyboard(searchInput)
+    }
+
     private fun hideKeyboard(view: View) {
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.hideSoftInputFromWindow(view.windowToken, 0)
