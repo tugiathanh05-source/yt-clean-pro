@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Emerald clean shield -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M54,18 L82,28 L82,53 C82,71 70,85 54,91 C38,85 26,71 26,53 L26,28 Z" />
+    <!-- Inner dark shield -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M54,24 L76,32 L76,53 C76,67 66,79 54,84 C42,79 32,67 32,53 L32,32 Z" />
+    <!-- Red Play Triangle -->
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M46,39 L46,69 L71,54 Z" />
+</vector>

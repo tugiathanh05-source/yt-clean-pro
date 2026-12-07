@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YT Clean Pro</string>
+    <string name="notif_channel_name">Phát nền YT Clean Pro</string>
+    <string name="notif_channel_desc">Điều khiển phát nhạc nền, màn hình khóa và tai nghe</string>
+</resources>

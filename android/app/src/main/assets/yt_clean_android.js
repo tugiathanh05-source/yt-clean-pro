@@ -1,0 +1,680 @@
+// YT Clean Pro — Android In-Page Engine (Layer 2 + Layer 3 + Background + Rider Audio)
+// Trusted Types CSP-safe (zero innerHTML), supports m.youtube.com, music.youtube.com, www.youtube.com
+(function (globalScope) {
+  "use strict";
+
+  const AD_KEYS = [
+    "adPlacements",
+    "playerAds",
+    "adSlots",
+    "adBreakHeartbeatParams",
+    "adSafetyReason"
+  ];
+
+  const FEED_AD_RENDERERS = new Set([
+    "adSlotRenderer",
+    "promotedSparklesWebRenderer",
+    "promotedSparklesTextSearchRenderer",
+    "inFeedAdLayoutRenderer",
+    "displayAdRenderer",
+    "bannerPromoRenderer",
+    "mealbarPromoRenderer",
+    "statementBannerRenderer",
+    "promotedVideoRenderer",
+    "compactPromotedVideoRenderer"
+  ]);
+
+  function pruneFeedAds(node, depth) {
+    if (!node || typeof node !== "object" || depth > 9) return 0;
+    let removed = 0;
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i--) {
+        const item = node[i];
+        if (item && typeof item === "object") {
+          const keys = Object.keys(item);
+          if (keys.some((k) => FEED_AD_RENDERERS.has(k))) {
+            node.splice(i, 1);
+            removed += 1;
+            continue;
+          }
+          if (item.richItemRenderer && item.richItemRenderer.content) {
+            const cKeys = Object.keys(item.richItemRenderer.content);
+            if (cKeys.some((k) => FEED_AD_RENDERERS.has(k))) {
+              node.splice(i, 1);
+              removed += 1;
+              continue;
+            }
+          }
+          removed += pruneFeedAds(item, depth + 1);
+        }
+      }
+      return removed;
+    }
+
+    for (const k of Object.keys(node)) {
+      if (FEED_AD_RENDERERS.has(k)) {
+        delete node[k];
+        removed += 1;
+      } else if (
+        k === "contents" ||
+        k === "items" ||
+        k === "tabs" ||
+        k === "tabRenderer" ||
+        k === "content" ||
+        k === "richGridRenderer" ||
+        k === "sectionListRenderer" ||
+        k === "itemSectionRenderer" ||
+        k === "singleColumnBrowseResultsRenderer" ||
+        k === "twoColumnBrowseResultsRenderer" ||
+        k === "singleColumnWatchNextResults" ||
+        k === "twoColumnWatchNextResults" ||
+        k === "secondaryResults"
+      ) {
+        removed += pruneFeedAds(node[k], depth + 1);
+      }
+    }
+    return removed;
+  }
+
+  function prunePlayerPayload(obj, enabled) {
+    if (!enabled || !obj || typeof obj !== "object") return { obj, removed: 0 };
+    let removed = 0;
+
+    for (const key of AD_KEYS) {
+      if (key in obj) {
+        const val = obj[key];
+        if (Array.isArray(val) && val.length > 0) {
+          removed += val.length;
+          obj[key] = [];
+        } else if (val && typeof val === "object") {
+          removed += 1;
+          delete obj[key];
+        }
+      }
+    }
+
+    if (
+      obj.auxiliaryUi &&
+      obj.auxiliaryUi.messageRenderers &&
+      obj.auxiliaryUi.messageRenderers.enforcementMessageViewModel
+    ) {
+      delete obj.auxiliaryUi.messageRenderers.enforcementMessageViewModel;
+      removed += 1;
+    }
+
+    if (obj.playerResponse && typeof obj.playerResponse === "object") {
+      removed += prunePlayerPayload(obj.playerResponse, enabled).removed;
+    }
+
+    if (obj.contents && typeof obj.contents === "object") {
+      removed += pruneFeedAds(obj.contents, 0);
+    }
+
+    return { obj, removed };
+  }
+
+  function shouldSkipAB(currentTime, loopA, loopB) {
+    if (typeof loopA !== "number" || typeof loopB !== "number") return false;
+    if (loopB <= loopA + 0.5) return false;
+    return currentTime >= loopB;
+  }
+
+  function findSponsorSkipTarget(currentTime, segments) {
+    if (!Array.isArray(segments) || segments.length === 0) return null;
+    for (let i = 0; i < segments.length; i++) {
+      const s = segments[i];
+      if (currentTime >= s.start && currentTime < s.end - 0.35) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  function extractVideoId(urlStr) {
+    if (!urlStr || typeof urlStr !== "string") return "";
+    try {
+      const u = new URL(urlStr);
+      if (u.hostname === "youtu.be") {
+        return u.pathname.replace(/^\/+/, "").split("/")[0] || "";
+      }
+      const v = u.searchParams.get("v");
+      if (v) return v;
+      const m = u.pathname.match(/\/(?:shorts|embed|live)\/([a-zA-Z0-9_-]{6,})/);
+      if (m) return m[1];
+    } catch (_) {}
+    return "";
+  }
+
+  // Export pure helpers for Node.js Layer-1 unit testing
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = {
+      pruneFeedAds,
+      prunePlayerPayload,
+      shouldSkipAB,
+      findSponsorSkipTarget,
+      extractVideoId
+    };
+  }
+
+  // Browser / Android WebView runtime only below
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  if (window.__YT_CLEAN_ANDROID_LOADED__) return;
+  window.__YT_CLEAN_ANDROID_LOADED__ = true;
+
+  const host = (window.location && window.location.hostname || "").toLowerCase();
+  const isYouTube =
+    host === "youtube.com" ||
+    host.endsWith(".youtube.com") ||
+    host === "youtu.be";
+  if (!isYouTube) return;
+
+  const state = {
+    adBlock: true,
+    sponsorBlock: true,
+    backgroundPlay: true,
+    amoledBlack: true,
+    hideShorts: false,
+    hideComments: false,
+    hideEndCards: false,
+    audioOnly: false,
+    monoMix: false,
+    playbackRate: 1.0,
+    volumeScale: 1.0,
+    loopA: null,
+    loopB: null,
+    blockedKeywords: [],
+    segments: [],
+    lastVideoId: "",
+    lastPlaying: false,
+    lastTitle: "",
+    lastChannel: "",
+    audioCtx: null,
+    mediaSource: null,
+    monoGain: null,
+    connectedVideo: null
+  };
+
+  function bridge() {
+    return window.YTCleanBridge || null;
+  }
+
+  function notifyBlocked(delta) {
+    if (!delta || delta <= 0) return;
+    try {
+      const b = bridge();
+      if (b && typeof b.onAdBlocked === "function") b.onAdBlocked(delta);
+    } catch (_) {}
+  }
+
+  // -------------------------------------------------------------------------
+  // 1. Background Playback Visibility Spoof (keeps audio alive on screen-off)
+  // -------------------------------------------------------------------------
+  try {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      get() {
+        return state.backgroundPlay ? false : false;
+      }
+    });
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get() {
+        return "visible";
+      }
+    });
+    const origAddDoc = document.addEventListener.bind(document);
+    document.addEventListener = function (type, listener, options) {
+      if (state.backgroundPlay && (type === "visibilitychange" || type === "webkitvisibilitychange")) {
+        return;
+      }
+      return origAddDoc(type, listener, options);
+    };
+    const origAddWin = window.addEventListener.bind(window);
+    window.addEventListener = function (type, listener, options) {
+      if (state.backgroundPlay && (type === "pagehide" || type === "blur")) {
+        return;
+      }
+      return origAddWin(type, listener, options);
+    };
+  } catch (_) {}
+
+  // -------------------------------------------------------------------------
+  // 2. Layer-2 JSON / InitialData / Fetch Ad Pruner
+  // -------------------------------------------------------------------------
+  let cachedPlayerResp = undefined;
+  try {
+    Object.defineProperty(window, "ytInitialPlayerResponse", {
+      configurable: true,
+      get() { return cachedPlayerResp; },
+      set(val) {
+        const res = prunePlayerPayload(val, state.adBlock);
+        cachedPlayerResp = res.obj;
+        if (res.removed > 0) notifyBlocked(res.removed);
+      }
+    });
+  } catch (_) {}
+
+  let cachedInitialData = undefined;
+  try {
+    Object.defineProperty(window, "ytInitialData", {
+      configurable: true,
+      get() { return cachedInitialData; },
+      set(val) {
+        const res = prunePlayerPayload(val, state.adBlock);
+        cachedInitialData = res.obj;
+        if (res.removed > 0) notifyBlocked(res.removed);
+      }
+    });
+  } catch (_) {}
+
+  const origParse = JSON.parse;
+  JSON.parse = function (text, reviver) {
+    const parsed = origParse.call(this, text, reviver);
+    if (
+      state.adBlock &&
+      parsed &&
+      typeof parsed === "object" &&
+      ("adPlacements" in parsed ||
+        "playerAds" in parsed ||
+        "adSlots" in parsed ||
+        "playerResponse" in parsed ||
+        "contents" in parsed)
+    ) {
+      const res = prunePlayerPayload(parsed, true);
+      if (res.removed > 0) notifyBlocked(res.removed);
+      return res.obj;
+    }
+    return parsed;
+  };
+
+  if (typeof Response !== "undefined" && Response.prototype && Response.prototype.json) {
+    const origJson = Response.prototype.json;
+    Response.prototype.json = function () {
+      return origJson.call(this).then((data) => {
+        if (
+          state.adBlock &&
+          data &&
+          typeof data === "object" &&
+          ("adPlacements" in data ||
+            "playerAds" in data ||
+            "adSlots" in data ||
+            "playerResponse" in data ||
+            "contents" in data)
+        ) {
+          const res = prunePlayerPayload(data, true);
+          if (res.removed > 0) notifyBlocked(res.removed);
+          return res.obj;
+        }
+        return data;
+      });
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. Layer-3 Cosmetic CSS + Clean UI + AMOLED Black + Audio-Only
+  // -------------------------------------------------------------------------
+  const BASE_CSS = `
+    ytm-promoted-sparkles-web-renderer,
+    ytm-promoted-video-renderer,
+    ytm-companion-ad-renderer,
+    ytm-ad-slot-renderer,
+    ytd-ad-slot-renderer,
+    ytd-in-feed-ad-layout-renderer,
+    ytd-banner-promo-renderer,
+    ytd-display-ad-renderer,
+    ytd-enforcement-message-view-model,
+    ad-slot-renderer,
+    .ad-showing .ytp-ad-player-overlay,
+    .ytp-ad-overlay-container,
+    .ytp-ad-text-overlay,
+    #player-ads,
+    #masthead-ad {
+      display: none !important;
+    }
+    html.ytc-amoled, html.ytc-amoled body,
+    html.ytc-amoled ytm-app, html.ytc-amoled ytd-app,
+    html.ytc-amoled ytm-mobile-topbar-renderer,
+    html.ytc-amoled ytm-pivot-bar-renderer {
+      background-color: #000000 !important;
+      --yt-spec-base-background: #000000 !important;
+      --yt-spec-raised-background: #0a0a0a !important;
+    }
+    html.ytc-hide-shorts ytm-reel-shelf-renderer,
+    html.ytc-hide-shorts ytd-reel-shelf-renderer,
+    html.ytc-hide-shorts ytm-pivot-bar-item-renderer:has(.pivot-shorts),
+    html.ytc-hide-shorts a[href^="/shorts"] {
+      display: none !important;
+    }
+    html.ytc-hide-comments ytm-comments-entry-point-header-renderer,
+    html.ytc-hide-comments ytm-comment-section-renderer,
+    html.ytc-hide-comments #comments {
+      display: none !important;
+    }
+    html.ytc-hide-endcards .ytp-ce-element,
+    html.ytc-hide-endcards .ytp-cards-teaser {
+      display: none !important;
+    }
+    html.ytc-audio-only video.html5-main-video {
+      opacity: 0.02 !important;
+      filter: brightness(0) !important;
+    }
+  `;
+
+  function applyClassesAndStyle() {
+    const root = document.documentElement;
+    if (!root) return;
+    root.classList.toggle("ytc-amoled", !!state.amoledBlack);
+    root.classList.toggle("ytc-hide-shorts", !!state.hideShorts);
+    root.classList.toggle("ytc-hide-comments", !!state.hideComments);
+    root.classList.toggle("ytc-hide-endcards", !!state.hideEndCards);
+    root.classList.toggle("ytc-audio-only", !!state.audioOnly);
+
+    if (!document.getElementById("ytclean-android-css")) {
+      const style = document.createElement("style");
+      style.id = "ytclean-android-css";
+      style.textContent = BASE_CSS;
+      (document.head || root).appendChild(style);
+    }
+  }
+
+  function applyMonoAudio(video) {
+    if (!video) return;
+    try {
+      if (!state.monoMix) {
+        if (state.monoGain) {
+          state.monoGain.channelCount = 2;
+          state.monoGain.channelInterpretation = "speakers";
+        }
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!state.audioCtx) state.audioCtx = new AC();
+      if (state.audioCtx.state === "suspended") state.audioCtx.resume().catch(() => {});
+      if (state.connectedVideo !== video) {
+        state.mediaSource = state.audioCtx.createMediaElementSource(video);
+        state.monoGain = state.audioCtx.createGain();
+        state.mediaSource.connect(state.monoGain);
+        state.monoGain.connect(state.audioCtx.destination);
+        state.connectedVideo = video;
+      }
+      if (state.monoGain) {
+        state.monoGain.channelCountMode = "explicit";
+        state.monoGain.channelCount = 1;
+        state.monoGain.channelInterpretation = "speakers";
+      }
+    } catch (_) {}
+  }
+
+  function getActiveVideo() {
+    return document.querySelector("video.html5-main-video") || document.querySelector("video");
+  }
+
+  function readMetadata() {
+    let title = "";
+    let channel = "";
+    const h1 =
+      document.querySelector(".slim-video-information-title .yt-core-attributed-string") ||
+      document.querySelector("h2.slim-video-information-title") ||
+      document.querySelector("ytmusic-player-bar .title") ||
+      document.querySelector("h1.ytd-watch-metadata");
+    if (h1 && h1.textContent) title = h1.textContent.trim();
+    if (!title) title = (document.title || "YT Clean Pro").replace(/\s*-\s*YouTube.*$/i, "").trim();
+
+    const ch =
+      document.querySelector(".slim-owner-channel-name .yt-core-attributed-string") ||
+      document.querySelector("ytmusic-player-bar .byline") ||
+      document.querySelector("#channel-name a");
+    if (ch && ch.textContent) channel = ch.textContent.trim();
+    return { title: title || "YT Clean Pro", channel: channel || "YouTube" };
+  }
+
+  function filterBlockedItems() {
+    if (!state.blockedKeywords || state.blockedKeywords.length === 0) return;
+    const cards = document.querySelectorAll("ytm-rich-item-renderer, ytm-video-with-context-renderer, ytm-compact-video-renderer");
+    for (let i = 0; i < cards.length; i++) {
+      const card = cards[i];
+      if (card.dataset.ytcChecked === "1") continue;
+      card.dataset.ytcChecked = "1";
+      const txt = (card.textContent || "").toLowerCase();
+      for (let j = 0; j < state.blockedKeywords.length; j++) {
+        const kw = state.blockedKeywords[j];
+        if (kw && txt.indexOf(kw) >= 0) {
+          card.style.display = "none";
+          break;
+        }
+      }
+    }
+  }
+
+  // Periodic lightweight player guard (450ms)
+  function tickGuard() {
+    applyClassesAndStyle();
+    const video = getActiveVideo();
+    const vid = extractVideoId(window.location.href);
+
+    if (vid && vid !== state.lastVideoId) {
+      state.lastVideoId = vid;
+      state.segments = [];
+      state.loopA = null;
+      state.loopB = null;
+      try {
+        const b = bridge();
+        if (b && typeof b.onVideoChanged === "function") {
+          b.onVideoChanged(vid, window.location.href);
+        }
+      } catch (_) {}
+    }
+
+    if (video) {
+      // Layer-3 SSAI ad skipper fallback
+      const player = document.querySelector(".html5-video-player");
+      if (state.adBlock && player && player.classList.contains("ad-showing")) {
+        const skipBtn = document.querySelector(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern");
+        if (skipBtn) skipBtn.click();
+        if (isFinite(video.duration) && video.duration > 0) {
+          video.currentTime = video.duration;
+        }
+        video.muted = true;
+        notifyBlocked(1);
+      } else {
+        if (video.muted && state.volumeScale > 0.01) video.muted = false;
+        if (Math.abs(video.playbackRate - state.playbackRate) > 0.01) {
+          video.playbackRate = state.playbackRate;
+        }
+        if (Math.abs(video.volume - state.volumeScale) > 0.02) {
+          video.volume = Math.max(0, Math.min(1, state.volumeScale));
+        }
+      }
+
+      // SponsorBlock auto-skip
+      if (state.sponsorBlock && state.segments.length > 0 && !video.paused) {
+        const seg = findSponsorSkipTarget(video.currentTime, state.segments);
+        if (seg) {
+          video.currentTime = seg.end;
+          try {
+            const b = bridge();
+            if (b && typeof b.onSponsorSkipped === "function") b.onSponsorSkipped(seg.category);
+          } catch (_) {}
+        }
+      }
+
+      // A-B Loop Repeat
+      if (shouldSkipAB(video.currentTime, state.loopA, state.loopB)) {
+        video.currentTime = state.loopA;
+      }
+
+      // Mono Mix for 1-ear motorbike safety
+      if (state.monoMix) applyMonoAudio(video);
+
+      // Anti-pause "Video paused. Continue watching?" auto-confirm
+      const confirmBtn = document.querySelector("yt-confirm-dialog-renderer #confirm-button button, .yt-confirm-dialog-renderer button");
+      if (confirmBtn && /continue|tiếp tục/i.test(confirmBtn.textContent || "")) {
+        confirmBtn.click();
+      }
+
+      // Sync playback state to Android MediaSession + ForegroundService
+      const meta = readMetadata();
+      const playing = !video.paused && !video.ended;
+      if (playing !== state.lastPlaying || meta.title !== state.lastTitle || meta.channel !== state.lastChannel) {
+        state.lastPlaying = playing;
+        state.lastTitle = meta.title;
+        state.lastChannel = meta.channel;
+        try {
+          const b = bridge();
+          if (b && typeof b.onPlaybackState === "function") {
+            b.onPlaybackState(
+              playing,
+              meta.title,
+              meta.channel,
+              Math.floor((video.currentTime || 0) * 1000),
+              Math.floor((isFinite(video.duration) ? video.duration : 0) * 1000),
+              vid
+            );
+          }
+        } catch (_) {}
+      }
+    }
+
+    filterBlockedItems();
+  }
+
+  window.setInterval(tickGuard, 450);
+
+  // Public API invoked by Kotlin
+  window.__YTCleanPro = {
+    setConfig(cfg) {
+      if (!cfg || typeof cfg !== "object") return;
+      Object.assign(state, cfg);
+      if (typeof cfg.blockedKeywords === "string") {
+        state.blockedKeywords = cfg.blockedKeywords
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+      }
+      applyClassesAndStyle();
+      const v = getActiveVideo();
+      if (v) {
+        if (typeof cfg.playbackRate === "number") v.playbackRate = cfg.playbackRate;
+        if (typeof cfg.monoMix === "boolean") applyMonoAudio(v);
+      }
+    },
+    setSponsorSegments(segments) {
+      state.segments = Array.isArray(segments) ? segments : [];
+    },
+    setDislikeText(formatted) {
+      if (!formatted) return;
+      const btn = document.querySelector('button[aria-label*="Dislike"], button[aria-label*="Không thích"]');
+      if (!btn) return;
+      let badge = document.getElementById("ytc-ryd-count");
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.id = "ytc-ryd-count";
+        badge.style.marginLeft = "4px";
+        badge.style.fontSize = "12px";
+        badge.style.fontWeight = "600";
+        btn.appendChild(badge);
+      }
+      badge.textContent = String(formatted);
+    },
+    setPlaybackRate(rate) {
+      state.playbackRate = Math.max(0.25, Math.min(3.0, Number(rate) || 1.0));
+      const v = getActiveVideo();
+      if (v) v.playbackRate = state.playbackRate;
+    },
+    setVolumeScale(scale) {
+      state.volumeScale = Math.max(0, Math.min(1, Number(scale)));
+      const v = getActiveVideo();
+      if (v) v.volume = state.volumeScale;
+    },
+    setLoopPointA() {
+      const v = getActiveVideo();
+      if (!v) return -1;
+      state.loopA = v.currentTime;
+      if (state.loopB !== null && state.loopB <= state.loopA) state.loopB = null;
+      return state.loopA;
+    },
+    setLoopPointB() {
+      const v = getActiveVideo();
+      if (!v) return -1;
+      state.loopB = v.currentTime;
+      return state.loopB;
+    },
+    clearLoop() {
+      state.loopA = null;
+      state.loopB = null;
+    },
+    play() {
+      const v = getActiveVideo();
+      if (v) v.play().catch(() => {});
+    },
+    pause() {
+      const v = getActiveVideo();
+      if (v) v.pause();
+    },
+    togglePlayPause() {
+      const v = getActiveVideo();
+      if (!v) return false;
+      if (v.paused) {
+        v.play().catch(() => {});
+        return true;
+      } else {
+        v.pause();
+        return false;
+      }
+    },
+    seekBy(deltaSec) {
+      const v = getActiveVideo();
+      if (!v) return;
+      v.currentTime = Math.max(0, (v.currentTime || 0) + Number(deltaSec || 0));
+    },
+    nextTrack() {
+      const nextBtn =
+        document.querySelector(".ytp-next-button") ||
+        document.querySelector("ytmusic-player-bar .next-button") ||
+        document.querySelector('button[aria-label*="Next"], button[aria-label*="Tiếp"]');
+      if (nextBtn) {
+        nextBtn.click();
+      } else {
+        this.seekBy(15);
+      }
+    },
+    prevTrack() {
+      const prevBtn =
+        document.querySelector(".ytp-prev-button") ||
+        document.querySelector("ytmusic-player-bar .previous-button") ||
+        document.querySelector('button[aria-label*="Previous"], button[aria-label*="Trước"]');
+      if (prevBtn) {
+        prevBtn.click();
+      } else {
+        this.seekBy(-15);
+      }
+    },
+    captureFrameDataUrl() {
+      const v = getActiveVideo();
+      if (!v || !v.videoWidth || !v.videoHeight) return "";
+      try {
+        const c = document.createElement("canvas");
+        c.width = v.videoWidth;
+        c.height = v.videoHeight;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(v, 0, 0, c.width, c.height);
+        return c.toDataURL("image/png");
+      } catch (_) {
+        return "";
+      }
+    },
+    getCurrentState() {
+      const v = getActiveVideo();
+      const meta = readMetadata();
+      return JSON.stringify({
+        videoId: extractVideoId(window.location.href),
+        url: window.location.href,
+        title: meta.title,
+        channel: meta.channel,
+        currentSec: v ? Math.floor(v.currentTime || 0) : 0,
+        playing: v ? (!v.paused && !v.ended) : false
+      });
+    }
+  };
+})(typeof globalThis !== "undefined" ? globalThis : this);
