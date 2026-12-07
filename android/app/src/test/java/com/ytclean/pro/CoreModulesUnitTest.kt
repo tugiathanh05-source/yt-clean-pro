@@ -28,6 +28,11 @@ class CoreModulesUnitTest {
         assertFalse(AdBlockUrlFilter.shouldBlock("https://accounts.google.com/v3/signin"))
         assertFalse(AdBlockUrlFilter.shouldBlock("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"))
         assertFalse(AdBlockUrlFilter.shouldBlock("https://googleads.g.doubleclick.net/pagead/id", adBlockEnabled = false))
+
+        assertTrue(AdBlockUrlFilter.isGoogleAuthUrl("https://accounts.google.com/ServiceLogin?service=youtube"))
+        assertTrue(AdBlockUrlFilter.isGoogleAuthUrl("https://myaccount.google.com/"))
+        assertTrue(AdBlockUrlFilter.isGoogleAuthUrl("https://ssl.gstatic.com/accounts/static/login.js"))
+        assertFalse(AdBlockUrlFilter.isGoogleAuthUrl("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
     }
 
     @Test

@@ -43,12 +43,32 @@ object AdBlockUrlFilter {
     private val ALLOW_HOSTS = setOf(
         "accounts.google.com",
         "accounts.youtube.com",
+        "myaccount.google.com",
+        "gds.google.com",
+        "gstatic.com",
+        "ssl.gstatic.com",
+        "googleusercontent.com",
+        "fonts.googleapis.com",
+        "apis.google.com",
         "googlevideo.com",
         "i.ytimg.com",
         "yt3.ggpht.com",
         "sponsor.ajay.app",
         "returnyoutubedislikeapi.com"
     )
+
+    fun isGoogleAuthUrl(urlString: String?): Boolean {
+        if (urlString.isNullOrBlank()) return false
+        val lower = urlString.lowercase(Locale.US)
+        val host = extractHostFallback(lower)
+        return host == "accounts.google.com" ||
+            host.endsWith(".accounts.google.com") ||
+            host == "accounts.youtube.com" ||
+            host == "myaccount.google.com" ||
+            host == "gds.google.com" ||
+            host.endsWith(".gstatic.com") ||
+            host == "apis.google.com"
+    }
 
     fun shouldBlock(urlString: String?, adBlockEnabled: Boolean = true): Boolean {
         if (!adBlockEnabled || urlString.isNullOrBlank()) return false

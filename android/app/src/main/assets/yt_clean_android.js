@@ -358,6 +358,14 @@
       opacity: 0.02 !important;
       filter: brightness(0) !important;
     }
+    html.ytc-native-shell ytm-mobile-topbar-renderer,
+    html.ytc-native-shell ytm-pivot-bar-renderer {
+      display: none !important;
+    }
+    html.ytc-native-shell .page-container {
+      padding-top: 0 !important;
+      padding-bottom: 0 !important;
+    }
   `;
 
   function applyClassesAndStyle() {
@@ -368,6 +376,7 @@
     root.classList.toggle("ytc-hide-comments", !!state.hideComments);
     root.classList.toggle("ytc-hide-endcards", !!state.hideEndCards);
     root.classList.toggle("ytc-audio-only", !!state.audioOnly);
+    root.classList.toggle("ytc-native-shell", host === "m.youtube.com");
 
     if (!document.getElementById("ytclean-android-css")) {
       const style = document.createElement("style");

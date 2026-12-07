@@ -2,6 +2,7 @@ package com.ytclean.pro.rider
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -10,11 +11,13 @@ import android.view.MotionEvent
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.ytclean.pro.R
+import com.ytclean.pro.ui.UiKit
 
 /**
- * Full-screen Pocket & Rain Touch Lock overlay for Motorbike Riders.
+ * Full-screen Pocket & Rain Touch Lock overlay for Motorbike Riders (Zero Emoji, OLED SVG).
  * Intercepts all accidental thigh presses in pockets and raindrops on handlebar mounts.
- * Unlock requires holding the bottom unlock target continuously for 2 seconds.
+ * Unlock requires holding the unlock target continuously for 2 seconds.
  */
 class PocketRainLockOverlay(
     context: Context,
@@ -35,7 +38,7 @@ class PocketRainLockOverlay(
     }
 
     init {
-        setBackgroundColor(Color.argb(235, 0, 0, 0))
+        setBackgroundColor(Color.argb(242, 0, 0, 0))
         isClickable = true
         isFocusable = true
         visibility = GONE
@@ -43,38 +46,50 @@ class PocketRainLockOverlay(
         val box = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
+            setPadding(UiKit.dp(context, 28), UiKit.dp(context, 28), UiKit.dp(context, 28), UiKit.dp(context, 28))
         }
 
+        val iconWrap = LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_CARD, 36, UiKit.COLOR_ACCENT_GREEN, 2)
+        }
+        iconWrap.addView(UiKit.iconView(context, R.drawable.ic_lock, 36, UiKit.COLOR_ACCENT_GREEN))
+        box.addView(iconWrap, LinearLayout.LayoutParams(UiKit.dp(context, 72), UiKit.dp(context, 72)).apply {
+            bottomMargin = UiKit.dp(context, 18)
+        })
+
         val title = TextView(context).apply {
-            text = "🔒 KHÓA TÚI / CHỐNG MƯA"
-            textSize = 22f
-            setTextColor(Color.parseColor("#10B981"))
+            text = "KHÓA TÚI / CHỐNG NƯỚC MƯA"
+            textSize = 20f
+            setTextColor(UiKit.COLOR_ACCENT_GREEN)
+            setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
 
         val subtitle = TextView(context).apply {
-            text = "Đã khóa cảm ứng chống cấn túi & giọt mưa.\nNhạc vẫn phát nền bình thường."
+            text = "Đã khóa cảm ứng chống cấn túi & giọt mưa.\nÂm thanh vẫn phát nền liên tục."
             textSize = 14f
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(UiKit.COLOR_TEXT_SECONDARY)
             gravity = Gravity.CENTER
-            setPadding(0, 20, 0, 48)
+            setPadding(0, UiKit.dp(context, 10), 0, UiKit.dp(context, 32))
         }
 
         unlockHint = TextView(context).apply {
             text = "NHẤN GIỮ 2 GIÂY ĐỂ MỞ KHÓA"
-            textSize = 16f
-            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTextColor(UiKit.COLOR_TEXT_PRIMARY)
+            setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#1E293B"))
-            setPadding(48, 44, 48, 44)
+            contentDescription = "Pocket Unlock Target"
+            background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_CARD, 18, UiKit.COLOR_BORDER, 1)
+            setPadding(UiKit.dp(context, 28), UiKit.dp(context, 24), UiKit.dp(context, 28), UiKit.dp(context, 24))
             setOnTouchListener { v, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
                         holding = true
                         text = "ĐANG MỞ KHÓA... GIỮ NGUYÊN (2s)"
-                        setBackgroundColor(Color.parseColor("#10B981"))
-                        setTextColor(Color.BLACK)
+                        background = UiKit.roundedBg(context, UiKit.COLOR_ACCENT_GREEN, 18)
+                        setTextColor(UiKit.COLOR_ON_ACCENT)
                         v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                         handler.postDelayed(unlockRunnable, 2000L)
                         true
@@ -83,8 +98,8 @@ class PocketRainLockOverlay(
                         holding = false
                         handler.removeCallbacks(unlockRunnable)
                         text = "NHẤN GIỮ 2 GIÂY ĐỂ MỞ KHÓA"
-                        setBackgroundColor(Color.parseColor("#1E293B"))
-                        setTextColor(Color.WHITE)
+                        background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_CARD, 18, UiKit.COLOR_BORDER, 1)
+                        setTextColor(UiKit.COLOR_TEXT_PRIMARY)
                         true
                     }
                     else -> true
@@ -94,7 +109,9 @@ class PocketRainLockOverlay(
 
         box.addView(title)
         box.addView(subtitle)
-        box.addView(unlockHint)
+        box.addView(unlockHint, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
 
         addView(box, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }

@@ -3,6 +3,7 @@ package com.ytclean.pro.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.ContentValues
@@ -15,8 +16,6 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -24,10 +23,10 @@ import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Message
 import android.provider.MediaStore
 import android.speech.RecognizerIntent
 import android.util.Base64
-import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -38,19 +37,19 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Switch
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.google.android.material.bottomsheet.BottomSheetDialog
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import com.ytclean.pro.adblock.AdBlockUrlFilter
 import com.ytclean.pro.adblock.JsEngineInjector
 import com.ytclean.pro.adblock.RydClient
@@ -62,6 +61,7 @@ import com.ytclean.pro.data.AppPrefs
 import com.ytclean.pro.data.BookmarkAndQueueStore
 import com.ytclean.pro.data.GitHubUpdater
 import com.ytclean.pro.data.QueueItem
+import com.ytclean.pro.data.RidePlaylist
 import com.ytclean.pro.data.VideoBookmark
 import com.ytclean.pro.player.CleanWebView
 import com.ytclean.pro.player.JsBridge
@@ -71,7 +71,6 @@ import com.ytclean.pro.player.PipController
 import com.ytclean.pro.player.PlaybackForegroundService
 import com.ytclean.pro.player.SleepTimerManager
 import com.ytclean.pro.rider.PocketRainLockOverlay
-import com.ytclean.pro.rider.RiderHudOverlay
 import com.ytclean.pro.rider.SpeedVolumeController
 import com.ytclean.pro.rider.VoiceAnnouncerManager
 import org.json.JSONObject
@@ -79,18 +78,24 @@ import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 import java.util.concurrent.Executors
 
-class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback {
+class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback, SettingsActions {
 
     private lateinit var prefs: AppPrefs
-    private lateinit var rootLayout: FrameLayout
+    private lateinit var rootFrame: FrameLayout
+    private lateinit var shellColumn: LinearLayout
+    private lateinit var topBar: TopBarView
+    private lateinit var quickBar: QuickActionBar
+    private lateinit var contentStack: FrameLayout
     private lateinit var webView: CleanWebView
+    private lateinit var riderTab: RiderTabView
+    private lateinit var libraryTab: LibraryTabView
+    private lateinit var settingsTab: SettingsTabView
+    private lateinit var miniPlayer: NativeMiniPlayer
+    private lateinit var bottomNav: BottomNavBar
+
     private lateinit var fullscreenContainer: FrameLayout
-    private lateinit var nightDimmerView: View
-    private lateinit var floatingBar: LinearLayout
-    private lateinit var adBadgeView: TextView
-    private lateinit var timerBadgeView: TextView
-    private lateinit var riderHud: RiderHudOverlay
     private lateinit var pocketLock: PocketRainLockOverlay
+    private lateinit var nightDimmerView: View
 
     private lateinit var sleepTimer: SleepTimerManager
     private lateinit var audioEffects: AudioEffectsManager
@@ -106,7 +111,9 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     private var serviceBound = false
     private var customFullscreenView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var oauthPopupDialog: AlertDialog? = null
 
+    private var activeTab: AppTab = AppTab.HOME
     private var isCurrentlyPlaying = false
     private var currentTitle = "YT Clean Pro"
     private var currentChannel = "YouTube"
@@ -114,22 +121,20 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     private var currentSpeedKmh = 0
     private var isMusicMode = false
 
-    // Volume long-press state for glove/pocket track switching
-    private var volUpDownTime = 0L
-    private var volDownDownTime = 0L
+    // Hardware Volume Key long-press for gloves/pocket control
     private var volLongPressHandled = false
     private val volUpRunnable = Runnable {
         if (prefs.volumeLongPressTrackControl) {
             volLongPressHandled = true
             onMediaNext()
-            toast("⏭ Qua bài (Nhấn giữ Vol+)")
+            toast("Qua bài (Nhấn giữ Vol+)")
         }
     }
     private val volDownRunnable = Runnable {
         if (prefs.volumeLongPressTrackControl) {
             volLongPressHandled = true
             onMediaPrev()
-            toast("⏮ Lùi bài (Nhấn giữ Vol-)")
+            toast("Lùi bài (Nhấn giữ Vol-)")
         }
     }
 
@@ -164,15 +169,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             val query = matches?.firstOrNull()?.trim()
             if (!query.isNullOrEmpty()) {
-                val enc = URLEncoder.encode(query, "UTF-8")
-                val targetUrl = if (isMusicMode) {
-                    "https://music.youtube.com/search?q=$enc"
-                } else {
-                    "https://m.youtube.com/results?search_query=$enc"
-                }
-                webView.loadUrl(targetUrl)
-                riderHud.visibility = View.GONE
-                toast("🎤 Tìm: $query")
+                performSearch(query)
             }
         }
 
@@ -197,6 +194,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                     val content = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
                     if (prefs.importAllFromJson(content)) {
                         syncAllPreferencesToEngine()
+                        refreshAllTabs()
                         toast("Đã khôi phục cài đặt thành công!")
                     } else {
                         toast("File JSON không hợp lệ")
@@ -212,8 +210,9 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         prefs = AppPrefs(this)
 
         initManagers()
-        buildUi()
-        configureWebView()
+        buildNativeShellUi()
+        configureWebView(webView, isPopup = false)
+        setupBackNavigation()
         requestEssentialPermissions()
         bindPlaybackService()
         registerPipActions()
@@ -224,6 +223,12 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             prefs.lastUrl
         }
         isMusicMode = initialUrl.contains("music.youtube.com")
+        activeTab = if (isMusicMode) AppTab.MUSIC else AppTab.HOME
+        bottomNav.selectTab(activeTab)
+        topBar.updateAdCount(prefs.blockedCount)
+        topBar.updateAccountLoggedIn(isGoogleSignedIn())
+        refreshQuickChips()
+
         webView.loadUrl(initialUrl)
     }
 
@@ -236,23 +241,15 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             onDuckVolume = { scale ->
                 mainHandler.post { evalJs("window.__YTCleanPro && window.__YTCleanPro.setVolumeScale($scale)") }
             },
-            onPauseRequested = {
-                mainHandler.post { onMediaPause() }
-            },
-            onResumeRequested = {
-                mainHandler.post { onMediaPlay() }
-            }
+            onPauseRequested = { mainHandler.post { onMediaPause() } },
+            onResumeRequested = { mainHandler.post { onMediaPlay() } }
         )
 
         sleepTimer = SleepTimerManager(
             onTickRemainingMs = { rem ->
                 mainHandler.post {
-                    if (rem > 0L) {
-                        timerBadgeView.visibility = View.VISIBLE
-                        timerBadgeView.text = "⏱ ${SleepTimerManager.formatRemaining(rem)}"
-                    } else {
-                        timerBadgeView.visibility = View.GONE
-                    }
+                    val formatted = SleepTimerManager.formatRemaining(rem)
+                    topBar.updateTimer(if (rem > 0L) formatted else null)
                 }
             },
             onVolumeScale = { scale ->
@@ -261,7 +258,8 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             onTimerFinished = {
                 mainHandler.post {
                     onMediaPause()
-                    toast("⏱ Đã hết hẹn giờ — tự động tạm dừng")
+                    topBar.updateTimer(null)
+                    toast("Đã hết hẹn giờ — tự động tạm dừng")
                 }
             }
         )
@@ -269,14 +267,14 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         shakeDetector = ShakeDetector(this) {
             mainHandler.post {
                 onMediaNext()
-                toast("📳 Lắc máy — Qua bài")
+                toast("Lắc máy — Qua bài")
             }
         }
         if (prefs.shakeToSkipEnabled) shakeDetector.start()
 
         speedVolume = SpeedVolumeController(this) { kmh ->
             currentSpeedKmh = kmh
-            mainHandler.post { riderHud.updateNowPlaying(currentTitle, isCurrentlyPlaying, kmh) }
+            mainHandler.post { riderTab.updateNowPlaying(currentTitle, isCurrentlyPlaying, kmh) }
         }
         if (prefs.speedAdaptiveVolume) speedVolume.start()
 
@@ -286,166 +284,324 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
     }
 
-    private fun buildUi() {
-        rootLayout = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
+    private fun buildNativeShellUi() {
+        rootFrame = FrameLayout(this).apply {
+            setBackgroundColor(UiKit.COLOR_BG_AMOLED)
+        }
+
+        shellColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(UiKit.COLOR_BG_AMOLED)
+        }
+
+        // 1. Dedicated 56dp Top Bar
+        topBar = TopBarView(
+            context = this,
+            onHomeClick = { switchTab(AppTab.HOME, reloadUrl = "https://m.youtube.com/") },
+            onSearchSubmit = { q -> performSearch(q) },
+            onVoiceClick = { launchVoiceSearch() },
+            onShieldClick = {
+                prefs.adBlockEnabled = !prefs.adBlockEnabled
+                syncAllPreferencesToEngine()
+                toast(if (prefs.adBlockEnabled) "Đã bật Chặn Quảng Cáo 3 lớp" else "Đã tạm tắt Chặn Quảng Cáo")
+            },
+            onTimerClick = { showSleepTimerDialog() },
+            onAccountClick = { onGoogleLogin() }
+        )
+        shellColumn.addView(topBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 56)
+        ))
+
+        // 2. 44dp Quick Action Chip Bar
+        quickBar = QuickActionBar(
+            context = this,
+            onSpeed = { showSpeedDialog() },
+            onABLoop = { showABLoopDialog() },
+            onAudioOnly = {
+                prefs.audioOnlyMode = !prefs.audioOnlyMode
+                syncAllPreferencesToEngine()
+                refreshQuickChips()
+                toast(if (prefs.audioOnlyMode) "Đã bật Chỉ nghe Audio (Tiết kiệm 70% 4G)" else "Đã bật lại Video")
+            },
+            onEq = { showEqDialog() },
+            onMono = {
+                prefs.monoMixEnabled = !prefs.monoMixEnabled
+                syncAllPreferencesToEngine()
+                refreshQuickChips()
+                toast(if (prefs.monoMixEnabled) "Đã bật Nghe 1 Tai An Toàn (Mono L+R)" else "Đã chuyển về Stereo")
+            },
+            onPip = { PipController.enterPip(this, isCurrentlyPlaying) },
+            onBookmark = { saveCurrentBookmark() },
+            onQueue = { addCurrentToQueue() },
+            onSnapshot = { captureCleanFrame() },
+            onPocketLock = { pocketLock.lock() }
+        )
+        shellColumn.addView(quickBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 44)
+        ))
+
+        // 3. Center Content Stack (WebView + RiderTab + LibraryTab + SettingsTab)
+        contentStack = FrameLayout(this).apply {
+            setBackgroundColor(UiKit.COLOR_BG_AMOLED)
         }
 
         webView = CleanWebView(this).apply {
             keepPlayingInBackground = prefs.backgroundPlayEnabled
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(UiKit.COLOR_BG_AMOLED)
         }
-        rootLayout.addView(webView, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
+        contentStack.addView(webView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
-        fullscreenContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-            visibility = View.GONE
-        }
-        rootLayout.addView(fullscreenContainer, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-
-        // Compact floating pill bar at bottom-right
-        floatingBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(16, 10, 16, 10)
-            background = GradientDrawable().apply {
-                setColor(Color.argb(225, 15, 23, 42))
-                cornerRadius = 999f
-                setStroke(2, Color.parseColor("#10B981"))
-            }
-        }
-
-        val riderQuickBtn = TextView(this).apply {
-            text = "🏍️"
-            textSize = 16f
-            setPadding(10, 4, 14, 4)
-            setOnClickListener { openRiderHud() }
-        }
-
-        val musicSwitchBtn = TextView(this).apply {
-            text = "🎵"
-            textSize = 16f
-            setPadding(8, 4, 14, 4)
-            setOnClickListener { toggleYoutubeAndMusic() }
-        }
-
-        adBadgeView = TextView(this).apply {
-            text = "🛡 ${prefs.blockedCount}"
-            textSize = 12f
-            setTextColor(Color.parseColor("#10B981"))
-            setTypeface(null, Typeface.BOLD)
-            setPadding(6, 4, 10, 4)
-            setOnClickListener { showControlSheet() }
-        }
-
-        timerBadgeView = TextView(this).apply {
-            textSize = 11f
-            setTextColor(Color.parseColor("#F59E0B"))
-            setTypeface(null, Typeface.BOLD)
-            setPadding(4, 4, 10, 4)
-            visibility = View.GONE
-            setOnClickListener { showSleepTimerDialog() }
-        }
-
-        val menuBtn = TextView(this).apply {
-            text = "⚙ Pro"
-            textSize = 12f
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(8, 4, 6, 4)
-            setOnClickListener { showControlSheet() }
-        }
-
-        floatingBar.addView(riderQuickBtn)
-        floatingBar.addView(musicSwitchBtn)
-        floatingBar.addView(adBadgeView)
-        floatingBar.addView(timerBadgeView)
-        floatingBar.addView(menuBtn)
-
-        val pillLp = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.END
-        ).apply {
-            rightMargin = 24
-            bottomMargin = 148
-        }
-        rootLayout.addView(floatingBar, pillLp)
-
-        // Rider HUD Overlay
-        riderHud = RiderHudOverlay(
+        riderTab = RiderTabView(
             context = this,
             onPrev = { onMediaPrev() },
             onPlayPause = { evalJs("window.__YTCleanPro && window.__YTCleanPro.togglePlayPause()") },
             onNext = { onMediaNext() },
             onVoiceSearch = { launchVoiceSearch() },
+            onPocketCoolMode = { activatePocketCoolRiderMode() },
             onPocketLock = { pocketLock.lock() },
             onToggleDimmer = { cycleNightDimmer() },
-            onPlaylistSelected = { url ->
-                webView.loadUrl(url)
-                toast("▶ Đang mở playlist đi đường...")
+            onAddPlaylist = { showAddRidePlaylistDialog() },
+            onDeletePlaylist = { idx ->
+                val list = BookmarkAndQueueStore.parseRidePlaylists(prefs.quickRidePlaylistsJson)
+                if (idx in list.indices) {
+                    list.removeAt(idx)
+                    prefs.quickRidePlaylistsJson = BookmarkAndQueueStore.serializeRidePlaylists(list)
+                    riderTab.bindPlaylists(list)
+                    toast("Đã xóa playlist đi đường")
+                }
             },
-            onExitHud = { floatingBar.visibility = View.VISIBLE }
+            onPlaylistSelected = { url ->
+                switchTab(if (url.contains("music.youtube.com")) AppTab.MUSIC else AppTab.HOME, reloadUrl = url)
+                toast("Đang mở playlist đi đường...")
+            }
+        ).apply { visibility = View.GONE }
+        contentStack.addView(riderTab, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        libraryTab = LibraryTabView(
+            context = this,
+            onOpenBookmark = { b ->
+                val sep = if (b.url.contains("?")) "&" else "?"
+                val target = "${b.url}${sep}t=${b.timestampSec}s"
+                switchTab(if (target.contains("music.youtube.com")) AppTab.MUSIC else AppTab.HOME, reloadUrl = target)
+            },
+            onDeleteBookmark = { idx ->
+                val list = BookmarkAndQueueStore.parseBookmarks(prefs.bookmarksJson)
+                if (idx in list.indices) {
+                    list.removeAt(idx)
+                    prefs.bookmarksJson = BookmarkAndQueueStore.serializeBookmarks(list)
+                    refreshLibraryTab()
+                }
+            },
+            onOpenQueueItem = { q ->
+                switchTab(if (q.url.contains("music.youtube.com")) AppTab.MUSIC else AppTab.HOME, reloadUrl = q.url)
+            },
+            onDeleteQueueItem = { idx ->
+                val list = BookmarkAndQueueStore.parseQueue(prefs.queueJson)
+                if (idx in list.indices) {
+                    list.removeAt(idx)
+                    prefs.queueJson = BookmarkAndQueueStore.serializeQueue(list)
+                    refreshLibraryTab()
+                }
+            }
+        ).apply { visibility = View.GONE }
+        contentStack.addView(libraryTab, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        settingsTab = SettingsTabView(this, prefs, this).apply { visibility = View.GONE }
+        contentStack.addView(settingsTab, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        shellColumn.addView(contentStack, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        // 4. Persistent Native Mini-Player (58dp)
+        miniPlayer = NativeMiniPlayer(
+            context = this,
+            onExpandVideo = { switchTab(if (isMusicMode) AppTab.MUSIC else AppTab.HOME) },
+            onPrev = { onMediaPrev() },
+            onPlayPause = { evalJs("window.__YTCleanPro && window.__YTCleanPro.togglePlayPause()") },
+            onNext = { onMediaNext() }
         )
-        rootLayout.addView(riderHud, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
+        shellColumn.addView(miniPlayer, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 58)
+        ))
+
+        // 5. 64dp 5-Tab Bottom Navigation Bar
+        bottomNav = BottomNavBar(this) { tab -> switchTab(tab) }
+        shellColumn.addView(bottomNav, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 64)
+        ))
+
+        rootFrame.addView(shellColumn, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        // Android 15+ Edge-to-Edge safe insets so TopBar & BottomNav never overlap status/nav bars
+        ViewCompat.setOnApplyWindowInsetsListener(shellColumn) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
+        // Fullscreen Video Overlay
+        fullscreenContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+        }
+        rootFrame.addView(fullscreenContainer, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
         // Pocket & Rain Touch Lock Overlay
         pocketLock = PocketRainLockOverlay(this) {
-            toast("🔓 Đã mở khóa cảm ứng")
+            toast("Đã mở khóa cảm ứng")
         }
-        rootLayout.addView(pocketLock, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
+        rootFrame.addView(pocketLock, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
-        // Night Dimmer non-blocking tint overlay (must stay on top, non-clickable)
+        // Night Dimmer Overlay (non-blocking)
         nightDimmerView = View(this).apply {
             isClickable = false
             isFocusable = false
         }
         applyNightDimmer(prefs.nightDimmerLevel)
-        rootLayout.addView(nightDimmerView, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
+        rootFrame.addView(nightDimmerView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
-        setContentView(rootLayout)
+        setContentView(rootFrame)
     }
 
+    private fun switchTab(tab: AppTab, reloadUrl: String? = null) {
+        activeTab = tab
+        bottomNav.selectTab(tab)
+
+        val isWebTab = (tab == AppTab.HOME || tab == AppTab.MUSIC)
+        webView.visibility = if (isWebTab) View.VISIBLE else View.GONE
+        quickBar.visibility = if (isWebTab) View.VISIBLE else View.GONE
+        riderTab.visibility = if (tab == AppTab.RIDER) View.VISIBLE else View.GONE
+        libraryTab.visibility = if (tab == AppTab.LIBRARY) View.VISIBLE else View.GONE
+        settingsTab.visibility = if (tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
+        miniPlayer.visibility = if (tab == AppTab.LIBRARY || tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
+
+        when (tab) {
+            AppTab.HOME -> {
+                if (reloadUrl != null) {
+                    isMusicMode = false
+                    webView.loadUrl(reloadUrl)
+                } else if (isMusicMode) {
+                    isMusicMode = false
+                    webView.loadUrl("https://m.youtube.com/")
+                }
+            }
+            AppTab.MUSIC -> {
+                if (reloadUrl != null) {
+                    isMusicMode = true
+                    webView.loadUrl(reloadUrl)
+                } else if (!isMusicMode) {
+                    isMusicMode = true
+                    webView.loadUrl("https://music.youtube.com/")
+                }
+            }
+            AppTab.RIDER -> {
+                riderTab.bindPlaylists(BookmarkAndQueueStore.parseRidePlaylists(prefs.quickRidePlaylistsJson))
+                riderTab.updateNowPlaying(currentTitle, isCurrentlyPlaying, currentSpeedKmh)
+            }
+            AppTab.LIBRARY -> refreshLibraryTab()
+            AppTab.SETTINGS -> refreshSettingsTab()
+        }
+    }
+
+    private fun refreshLibraryTab() {
+        libraryTab.refresh(
+            BookmarkAndQueueStore.parseBookmarks(prefs.bookmarksJson),
+            BookmarkAndQueueStore.parseQueue(prefs.queueJson)
+        )
+    }
+
+    private fun refreshSettingsTab() {
+        val loggedIn = isGoogleSignedIn()
+        topBar.updateAccountLoggedIn(loggedIn)
+        settingsTab.rebuild(loggedIn, SleepTimerManager.formatRemaining(sleepTimer.remainingMs))
+    }
+
+    private fun refreshAllTabs() {
+        refreshQuickChips()
+        refreshLibraryTab()
+        refreshSettingsTab()
+    }
+
+    private fun refreshQuickChips() {
+        val eqPreset = AudioEffectsManager.Preset.entries.find { it.id == prefs.eqPreset }
+        val eqShort = when (prefs.eqPreset) {
+            AudioEffectsManager.Preset.WIND_RIDER.id -> "EQ Gió"
+            AudioEffectsManager.Preset.VOCAL_PODCAST.id -> "EQ Giọng"
+            AudioEffectsManager.Preset.BASS_BOOST.id -> "EQ Bass"
+            AudioEffectsManager.Preset.BALANCED.id -> "EQ Sáng"
+            else -> "EQ"
+        }
+        quickBar.updateState(
+            QuickChipState(
+                speedLabel = "${prefs.playbackRate}x",
+                audioOnly = prefs.audioOnlyMode,
+                monoMix = prefs.monoMixEnabled,
+                eqActive = eqPreset != null && eqPreset != AudioEffectsManager.Preset.OFF,
+                eqLabel = eqShort
+            )
+        )
+    }
+
+    /**
+     * 4-Layer Google Sign-In Fix + Adblock WebView Configuration:
+     * 1. Clean Chrome Mobile User-Agent (no "; wv", no "Version/4.0")
+     * 2. Strip X-Requested-With header via AndroidX WebSettingsCompat
+     * 3. Multi-Window OAuth popup dialog support (onCreateWindow)
+     * 4. Zero JS injection & zero adblock interception on Google Auth domains + CookieManager.flush()
+     */
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configureWebView() {
-        val ws = webView.settings
+    private fun configureWebView(target: WebView, isPopup: Boolean) {
+        val ws = target.settings
         ws.javaScriptEnabled = true
         ws.domStorageEnabled = true
         ws.mediaPlaybackRequiresUserGesture = false
         ws.useWideViewPort = true
         ws.loadWithOverviewMode = true
-        ws.databaseEnabled = true
         ws.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         ws.cacheMode = WebSettings.LOAD_DEFAULT
-        ws.userAgentString = ws.userAgentString.replace("; wv", "")
+        ws.setSupportMultipleWindows(true)
+        ws.javaScriptCanOpenWindowsAutomatically = true
+        ws.userAgentString = CLEAN_CHROME_MOBILE_UA
+
+        // Strip X-Requested-With header so accounts.google.com does not reject as embedded WebView
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            try {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(ws, emptySet())
+            } catch (_: Throwable) {}
+        }
 
         CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(target, true)
 
-        webView.addJavascriptInterface(JsBridge(this), "YTCleanBridge")
+        if (!isPopup) {
+            target.addJavascriptInterface(JsBridge(this), "YTCleanBridge")
+        }
 
-        webView.webViewClient = object : WebViewClient() {
+        target.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val url = request?.url?.toString()
-                if (AdBlockUrlFilter.shouldBlock(url, prefs.adBlockEnabled)) {
+                if (AdBlockUrlFilter.isGoogleAuthUrl(url)) return null
+                if (!isPopup && AdBlockUrlFilter.shouldBlock(url, prefs.adBlockEnabled)) {
                     onAdBlocked(1)
                     return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                 }
@@ -454,22 +610,36 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                injectEngine()
+                if (!isPopup && !AdBlockUrlFilter.isGoogleAuthUrl(url)) {
+                    injectEngine()
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                injectEngine()
-                syncAllPreferencesToEngine()
-                if (!url.isNullOrBlank() && !prefs.incognitoMode && url.contains("youtube.com")) {
-                    prefs.lastUrl = url
+                CookieManager.getInstance().flush()
+                topBar.updateAccountLoggedIn(isGoogleSignedIn())
+
+                if (!isPopup && !AdBlockUrlFilter.isGoogleAuthUrl(url)) {
+                    injectEngine()
+                    syncAllPreferencesToEngine()
+                    if (!url.isNullOrBlank() && !prefs.incognitoMode && url.contains("youtube.com")) {
+                        prefs.lastUrl = url
+                    }
                 }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
+                val urlStr = uri.toString()
                 val host = (uri.host ?: "").lowercase()
-                if (host.endsWith("youtube.com") || host == "youtu.be" || host.endsWith("google.com") || host.endsWith("googleapis.com")) {
+                if (AdBlockUrlFilter.isGoogleAuthUrl(urlStr) ||
+                    host.endsWith("youtube.com") ||
+                    host == "youtu.be" ||
+                    host.endsWith("google.com") ||
+                    host.endsWith("googleapis.com") ||
+                    host.endsWith("gstatic.com")
+                ) {
                     return false
                 }
                 try {
@@ -479,9 +649,40 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             }
         }
 
-        webView.webChromeClient = object : WebChromeClient() {
+        target.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val popupWebView = WebView(this@MainActivity)
+                configureWebView(popupWebView, isPopup = true)
+                val dlg = AlertDialog.Builder(this@MainActivity)
+                    .setView(popupWebView)
+                    .setNegativeButton("Đóng") { d, _ ->
+                        popupWebView.destroy()
+                        d.dismiss()
+                    }
+                    .create()
+                oauthPopupDialog?.dismiss()
+                oauthPopupDialog = dlg
+                dlg.show()
+                val transport = resultMsg?.obj as? WebView.WebViewTransport
+                transport?.webView = popupWebView
+                resultMsg?.sendToTarget()
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView?) {
+                oauthPopupDialog?.dismiss()
+                oauthPopupDialog = null
+                CookieManager.getInstance().flush()
+                topBar.updateAccountLoggedIn(isGoogleSignedIn())
+            }
+
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (customFullscreenView != null) {
+                if (isPopup || customFullscreenView != null) {
                     callback?.onCustomViewHidden()
                     return
                 }
@@ -489,7 +690,6 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 customViewCallback = callback
                 fullscreenContainer.addView(view)
                 fullscreenContainer.visibility = View.VISIBLE
-                floatingBar.visibility = View.GONE
             }
 
             override fun onHideCustomView() {
@@ -498,15 +698,67 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 customViewCallback?.onCustomViewHidden()
                 customViewCallback = null
                 fullscreenContainer.visibility = View.GONE
-                floatingBar.visibility = View.VISIBLE
             }
         }
     }
 
+    private fun isGoogleSignedIn(): Boolean {
+        val cookies = CookieManager.getInstance().getCookie("https://www.youtube.com") ?: ""
+        return cookies.contains("SAPISID=") || cookies.contains("SID=")
+    }
+
+    // --- SettingsActions Implementation ---
+    override fun onGoogleLogin() {
+        switchTab(
+            AppTab.HOME,
+            reloadUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F"
+        )
+        toast("Đang mở trang Đăng nhập Google an toàn...")
+    }
+
+    override fun onGoogleLogout() {
+        CookieManager.getInstance().removeAllCookies {
+            CookieManager.getInstance().flush()
+            mainHandler.post {
+                topBar.updateAccountLoggedIn(false)
+                refreshSettingsTab()
+                webView.loadUrl("https://m.youtube.com/")
+                toast("Đã đăng xuất sạch tài khoản Google")
+            }
+        }
+    }
+
+    override fun onSyncConfig() {
+        syncAllPreferencesToEngine()
+        refreshQuickChips()
+    }
+
+    override fun onPickEq() = showEqDialog()
+    override fun onPickSleepTimer() = showSleepTimerDialog()
+    override fun onPickKeywords() = showKeywordFilterDialog()
+    override fun onPickHelmetBluetooth() = showHelmetBluetoothPicker()
+
+    override fun onToggleSpeedVolume(enabled: Boolean) {
+        if (enabled) {
+            if (!speedVolume.start()) toast("Cần cấp quyền Vị trí (GPS) để tự chỉnh âm lượng theo tốc độ")
+        } else {
+            speedVolume.stop()
+        }
+    }
+
+    override fun onToggleShakeSkip(enabled: Boolean) {
+        if (enabled) shakeDetector.start() else shakeDetector.stop()
+    }
+
+    override fun onPickVoiceAnnouncer() = showVoiceAnnouncerDialog()
+    override fun onExportJson() = exportBackupLauncher.launch("yt-clean-pro-v2-backup.json")
+    override fun onImportJson() = importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+    override fun onCheckUpdate() = checkGitHubUpdate()
+
+    // --- Engine Bridge & Helpers ---
     private fun injectEngine() {
         try {
-            val script = JsEngineInjector.loadEngineScript(this)
-            webView.evaluateJavascript(script, null)
+            webView.evaluateJavascript(JsEngineInjector.loadEngineScript(this), null)
         } catch (_: Throwable) {}
     }
 
@@ -519,17 +771,14 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     }
 
     private fun evalJs(js: String) {
-        if (!isFinishing && !isDestroyed) {
-            webView.evaluateJavascript(js, null)
-        }
+        if (!isFinishing && !isDestroyed) webView.evaluateJavascript(js, null)
     }
 
-    // --- JsBridgeListener callbacks ---
     override fun onAdBlocked(delta: Int) {
         if (delta <= 0) return
         val updated = prefs.blockedCount + delta
         prefs.blockedCount = updated
-        mainHandler.post { adBadgeView.text = "🛡 $updated" }
+        mainHandler.post { topBar.updateAdCount(updated) }
     }
 
     override fun onVideoChanged(videoId: String, url: String) {
@@ -559,7 +808,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     }
 
     override fun onSponsorSkipped(category: String) {
-        mainHandler.post { toast("⏭ SponsorBlock: Đã tua qua $category") }
+        mainHandler.post { toast("SponsorBlock: Đã tua qua $category") }
     }
 
     override fun onPlaybackState(
@@ -578,7 +827,8 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         mainHandler.post {
             if (playing) audioFocus.requestFocus()
             playbackService?.updatePlaybackState(playing, title, channel, positionMs, durationMs)
-            riderHud.updateNowPlaying(title, playing, currentSpeedKmh)
+            riderTab.updateNowPlaying(title, playing, currentSpeedKmh)
+            miniPlayer.update(title, channel, playing)
             if (isInPictureInPictureMode) {
                 try {
                     setPictureInPictureParams(PipController.buildParams(this, playing))
@@ -587,7 +837,6 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
     }
 
-    // --- MediaControlCallback ---
     override fun onMediaPlay() {
         mainHandler.post {
             audioFocus.requestFocus()
@@ -614,7 +863,6 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
     }
 
-    // --- Hardware Volume Key Long-Press (Motorbike Gloves / Pocket Control) ---
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (prefs.volumeLongPressTrackControl &&
             (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
@@ -623,13 +871,8 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 KeyEvent.ACTION_DOWN -> {
                     if (event.repeatCount == 0) {
                         volLongPressHandled = false
-                        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-                            volUpDownTime = System.currentTimeMillis()
-                            mainHandler.postDelayed(volUpRunnable, 550L)
-                        } else {
-                            volDownDownTime = System.currentTimeMillis()
-                            mainHandler.postDelayed(volDownRunnable, 550L)
-                        }
+                        val r = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) volUpRunnable else volDownRunnable
+                        mainHandler.postDelayed(r, 550L)
                     }
                     return true
                 }
@@ -637,7 +880,6 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                     mainHandler.removeCallbacks(volUpRunnable)
                     mainHandler.removeCallbacks(volDownRunnable)
                     if (volLongPressHandled) return true
-                    // Short tap -> normal system volume adjust
                     val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                     val dir = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
                         android.media.AudioManager.ADJUST_RAISE
@@ -652,34 +894,14 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         return super.dispatchKeyEvent(event)
     }
 
-    // --- Rider & Pro Actions ---
-    private fun openRiderHud() {
-        val playlists = BookmarkAndQueueStore.parseRidePlaylists(prefs.quickRidePlaylistsJson)
-        riderHud.bindPlaylists(playlists)
-        riderHud.updateNowPlaying(currentTitle, isCurrentlyPlaying, currentSpeedKmh)
-        riderHud.visibility = View.VISIBLE
-        riderHud.bringToFront()
-        pocketLock.bringToFront()
-        nightDimmerView.bringToFront()
-        floatingBar.visibility = View.GONE
-    }
-
-    private fun activatePocketCoolRiderMode() {
-        prefs.audioOnlyMode = true
-        prefs.amoledBlackEnabled = true
-        prefs.monoMixEnabled = true
-        prefs.backgroundPlayEnabled = true
-        prefs.eqPreset = AudioEffectsManager.Preset.WIND_RIDER.id
-        syncAllPreferencesToEngine()
-        pocketLock.lock()
-        toast("🏍️ Đã bật Chế độ Bỏ Túi Mát Máy (Audio-Only + Mono 1 tai + EQ Chống Gió + Khóa Túi)")
-    }
-
-    private fun toggleYoutubeAndMusic() {
-        isMusicMode = !isMusicMode
-        val target = if (isMusicMode) "https://music.youtube.com/" else "https://m.youtube.com/"
-        webView.loadUrl(target)
-        toast(if (isMusicMode) "🎵 Chuyển sang YouTube Music" else "▶ Chuyển sang YouTube")
+    private fun performSearch(query: String) {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val targetUrl = if (isMusicMode) {
+            "https://music.youtube.com/search?q=$enc"
+        } else {
+            "https://m.youtube.com/results?search_query=$enc"
+        }
+        switchTab(if (isMusicMode) AppTab.MUSIC else AppTab.HOME, reloadUrl = targetUrl)
     }
 
     private fun launchVoiceSearch() {
@@ -695,6 +917,18 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
     }
 
+    private fun activatePocketCoolRiderMode() {
+        prefs.audioOnlyMode = true
+        prefs.amoledBlackEnabled = true
+        prefs.monoMixEnabled = true
+        prefs.backgroundPlayEnabled = true
+        prefs.eqPreset = AudioEffectsManager.Preset.WIND_RIDER.id
+        syncAllPreferencesToEngine()
+        refreshQuickChips()
+        pocketLock.lock()
+        toast("Đã bật Bỏ Túi Mát Máy (Audio-Only + Mono 1 tai + EQ Chống Gió + Khóa Túi)")
+    }
+
     private fun cycleNightDimmer() {
         val next = when {
             prefs.nightDimmerLevel < 0.2f -> 0.45f
@@ -703,7 +937,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
         prefs.nightDimmerLevel = next
         applyNightDimmer(next)
-        toast(if (next == 0f) "☀ Đã tắt Giảm chói ban đêm" else "🌙 Giảm chói ban đêm: ${(next * 100).toInt()}%")
+        toast(if (next == 0f) "Đã tắt Giảm chói ban đêm" else "Giảm chói ban đêm: ${(next * 100).toInt()}%")
     }
 
     private fun applyNightDimmer(level: Float) {
@@ -720,8 +954,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             }
             bgExecutor.execute {
                 try {
-                    val b64 = cleaned.substringAfter("base64,")
-                    val bytes = Base64.decode(b64, Base64.DEFAULT)
+                    val bytes = Base64.decode(cleaned.substringAfter("base64,"), Base64.DEFAULT)
                     val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     val values = ContentValues().apply {
                         put(MediaStore.Images.Media.DISPLAY_NAME, "YTClean_${System.currentTimeMillis()}.png")
@@ -735,7 +968,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                         contentResolver.openOutputStream(uri)?.use { out ->
                             bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
                         }
-                        mainHandler.post { toast("📸 Đã lưu ảnh khung hình sạch vào Thư viện!") }
+                        mainHandler.post { toast("Đã lưu ảnh khung hình sạch vào Thư viện!") }
                     }
                 } catch (_: Throwable) {
                     mainHandler.post { toast("Không thể lưu ảnh trên thiết bị này") }
@@ -755,7 +988,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 val list = BookmarkAndQueueStore.parseBookmarks(prefs.bookmarksJson)
                 list.add(0, VideoBookmark(title, url, sec))
                 prefs.bookmarksJson = BookmarkAndQueueStore.serializeBookmarks(list.take(50))
-                toast("🔖 Đã lưu Bookmark tại ${sec / 60}:${String.format("%02d", sec % 60)}")
+                toast("Đã lưu Bookmark tại ${sec / 60}:${String.format("%02d", sec % 60)}")
             } catch (_: Throwable) {
                 toast("Không thể lưu Bookmark lúc này")
             }
@@ -767,141 +1000,69 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         val list = BookmarkAndQueueStore.parseQueue(prefs.queueJson)
         list.add(QueueItem(currentTitle, url))
         prefs.queueJson = BookmarkAndQueueStore.serializeQueue(list)
-        toast("➕ Đã thêm vào Hàng chờ cục bộ (${list.size} mục)")
+        toast("Đã thêm vào Hàng chờ cục bộ (${list.size} mục)")
     }
 
-    // --- Control Sheet Dialog (All ~40 Features) ---
-    private fun showControlSheet() {
-        val dialog = BottomSheetDialog(this)
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#0F172A"))
-        }
+    // --- Dialogs ---
+    private fun showAddRidePlaylistDialog() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 32, 36, 48)
+            setPadding(48, 24, 48, 8)
         }
-
-        fun addHeader(text: String) {
-            box.addView(TextView(this).apply {
-                this.text = text
-                textSize = 13f
-                setTextColor(Color.parseColor("#10B981"))
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, 24, 0, 10)
-            })
+        val nameInput = EditText(this).apply { hint = "Tên playlist (VD: Nhạc đi làm sáng)" }
+        val urlInput = EditText(this).apply {
+            hint = "URL YouTube / YT Music"
+            setText(webView.url ?: "https://music.youtube.com/")
         }
-
-        fun addSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-            val sw = Switch(this).apply {
-                text = label
-                isChecked = checked
-                setTextColor(Color.WHITE)
-                textSize = 14f
-                setPadding(0, 14, 0, 14)
-                setOnCheckedChangeListener { _, isChecked ->
-                    onChange(isChecked)
-                    syncAllPreferencesToEngine()
+        box.addView(nameInput)
+        box.addView(urlInput)
+        AlertDialog.Builder(this)
+            .setTitle("Thêm Playlist Đi Đường")
+            .setView(box)
+            .setPositiveButton("Lưu") { _, _ ->
+                val name = nameInput.text.toString().trim()
+                val url = urlInput.text.toString().trim()
+                if (name.isNotEmpty() && url.startsWith("http")) {
+                    val list = BookmarkAndQueueStore.parseRidePlaylists(prefs.quickRidePlaylistsJson)
+                    list.add(RidePlaylist(name, url))
+                    prefs.quickRidePlaylistsJson = BookmarkAndQueueStore.serializeRidePlaylists(list)
+                    riderTab.bindPlaylists(list)
+                    toast("Đã thêm Playlist Đi Đường: $name")
                 }
             }
-            box.addView(sw)
-        }
+            .setNegativeButton("Hủy", null)
+            .show()
+    }
 
-        fun addButton(label: String, bgHex: String = "#1E293B", onClick: () -> Unit) {
-            val btn = Button(this).apply {
-                text = label
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.parseColor(bgHex))
-                textSize = 13f
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                setPadding(24, 22, 24, 22)
-                setOnClickListener {
-                    dialog.dismiss()
-                    onClick()
+    private fun showHelmetBluetoothPicker() {
+        val pairedNames = mutableListOf("Tất cả tai nghe Bluetooth")
+        try {
+            val hasPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                val bm = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+                bm?.adapter?.bondedDevices?.forEach { dev ->
+                    dev.name?.takeIf { it.isNotBlank() }?.let { pairedNames.add(it) }
                 }
             }
-            val lp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 10 }
-            box.addView(btn, lp)
-        }
+        } catch (_: Throwable) {}
 
-        box.addView(TextView(this).apply {
-            text = "YT CLEAN PRO · TRUNG TÂM ĐIỀU KHIỂN"
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-        })
-
-        // SECTION 1: MOTORBIKE RIDER PRO PACK
-        addHeader("🏍️ GÓI CHUYÊN DỤNG ĐI XE MÁY (RIDER PRO)")
-        addButton("🏍️ Mở Giao Diện Rider HUD (4 Nút Cực To + Playlist)", "#047857") { openRiderHud() }
-        addButton("❄ Bật Nhanh: Chế Độ Bỏ Túi Mát Máy (Audio + Mono + Khóa)", "#0369A1") { activatePocketCoolRiderMode() }
-        addButton("🔒 Khóa Túi / Chống Loạn Nước Mưa (Giữ 2s để mở)", "#B45309") { pocketLock.lock() }
-        addButton("🌙 Giảm Chói Ban Đêm (Hiện tại: ${(prefs.nightDimmerLevel * 100).toInt()}%)") { cycleNightDimmer() }
-        addSwitch("Nghe 1 Tai An Toàn (Gộp Mono L+R)", prefs.monoMixEnabled) { prefs.monoMixEnabled = it }
-        addSwitch("Phím Cứng Vol+/Vol- (Nhấn giữ qua/lùi bài)", prefs.volumeLongPressTrackControl) { prefs.volumeLongPressTrackControl = it }
-        addSwitch("Tự phát/dừng theo Tai nghe Bluetooth Mũ", prefs.autoResumeOnHelmetBt) { prefs.autoResumeOnHelmetBt = it }
-        addButton("🎧 Đặt tên Bluetooth Mũ (${prefs.helmetBluetoothName.ifBlank { "Tất cả Bluetooth" }})") { showHelmetBtDialog() }
-        addSwitch("Tự tăng/giảm Âm lượng theo Tốc độ GPS", prefs.speedAdaptiveVolume) { enabled ->
-            prefs.speedAdaptiveVolume = enabled
-            if (enabled) {
-                if (!speedVolume.start()) toast("Cần cấp quyền Vị trí để đo tốc độ GPS")
-            } else {
-                speedVolume.stop()
+        AlertDialog.Builder(this)
+            .setTitle("Chọn Bluetooth / Intercom Mũ Bảo Hiểm")
+            .setItems(pairedNames.toTypedArray()) { _, idx ->
+                prefs.helmetBluetoothName = if (idx == 0) "" else pairedNames[idx]
+                refreshSettingsTab()
+                toast("Đã chọn: ${pairedNames[idx]}")
             }
-        }
-        addButton("🗣 Đọc Giờ & Pin Tiếng Việt (Định kỳ: ${if (prefs.voiceTimeIntervalMin == 0) "Tắt" else "${prefs.voiceTimeIntervalMin}p"})") { showVoiceAnnouncerDialog() }
-
-        // SECTION 2: BACKGROUND, TIMER, PIP, AUDIO
-        addHeader("🎧 PHÁT NỀN · HẸN GIỜ · ÂM THANH PRO")
-        addSwitch("Phát nền khi tắt màn hình", prefs.backgroundPlayEnabled) { prefs.backgroundPlayEnabled = it }
-        addButton("⏱ Hẹn giờ tắt (Fade-out 10s) · ${SleepTimerManager.formatRemaining(sleepTimer.remainingMs)}") { showSleepTimerDialog() }
-        addButton("🪟 Mở Cửa Sổ Nổi (PiP)") { PipController.enterPip(this, isCurrentlyPlaying) }
-        addSwitch("Tự động PiP khi bấm nút Home", prefs.autoPipEnabled) { prefs.autoPipEnabled = it }
-        addButton("🎚 Bộ Lọc EQ & Chống Gió (${AudioEffectsManager.Preset.entries.find { it.id == prefs.eqPreset }?.label ?: "Mặc định"})") { showEqDialog() }
-        addButton("⚡ Tốc độ phát (Hiện tại: ${prefs.playbackRate}x)") { showSpeedDialog() }
-        addButton("🔁 Lặp đoạn A–B (Đặt A / Đặt B / Xóa)") { showABLoopDialog() }
-        addSwitch("Chỉ nghe Audio (Tiết kiệm 70% 4G & Mát máy)", prefs.audioOnlyMode) { prefs.audioOnlyMode = it }
-
-        // SECTION 3: ADBLOCK & CLEAN UI
-        addHeader("🛡 CHẶN QUẢNG CÁO 3 LỚP & GIAO DIỆN SẠCH")
-        addSwitch("Chặn quảng cáo 3 lớp (Đã chặn: ${prefs.blockedCount})", prefs.adBlockEnabled) { prefs.adBlockEnabled = it }
-        addSwitch("SponsorBlock (Tự tua quảng cáo lồng ghép)", prefs.sponsorBlockEnabled) { prefs.sponsorBlockEnabled = it }
-        addSwitch("Return YouTube Dislike (Hiện số Dislike)", prefs.rydEnabled) { prefs.rydEnabled = it }
-        addSwitch("Giao diện Đen Tuyền AMOLED", prefs.amoledBlackEnabled) { prefs.amoledBlackEnabled = it }
-        addSwitch("Ẩn YouTube Shorts", prefs.hideShorts) { prefs.hideShorts = it }
-        addSwitch("Ẩn Bình luận", prefs.hideComments) { prefs.hideComments = it }
-        addSwitch("Ẩn Thẻ đề xuất cuối video", prefs.hideEndCards) { prefs.hideEndCards = it }
-        addButton("🚫 Lọc Kênh / Từ khóa bị chặn") { showKeywordFilterDialog() }
-
-        // SECTION 4: PRODUCTIVITY & SYSTEM
-        addHeader("⚡ TIỆN ÍCH PRO & SAO LƯU")
-        addButton("🎵 Chuyển nhanh YouTube ↔ YouTube Music") { toggleYoutubeAndMusic() }
-        addSwitch("Chế độ Ẩn danh (Không lưu lịch sử cục bộ)", prefs.incognitoMode) { prefs.incognitoMode = it }
-        addSwitch("Lắc điện thoại để qua bài", prefs.shakeToSkipEnabled) { enabled ->
-            prefs.shakeToSkipEnabled = enabled
-            if (enabled) shakeDetector.start() else shakeDetector.stop()
-        }
-        addButton("📸 Chụp ảnh khung hình sạch (Lưu Thư viện)") { captureCleanFrame() }
-        addButton("🔖 Lưu Bookmark mốc thời gian hiện tại") { saveCurrentBookmark() }
-        addButton("📚 Xem danh sách Bookmark đã lưu") { showBookmarksDialog() }
-        addButton("➕ Thêm video hiện tại vào Hàng chờ cục bộ") { addCurrentToQueue() }
-        addButton("📋 Xem Hàng chờ cục bộ") { showQueueDialog() }
-        addButton("💾 Sao lưu cài đặt ra file JSON") { exportBackupLauncher.launch("yt-clean-pro-backup.json") }
-        addButton("📂 Khôi phục cài đặt từ file JSON") { importBackupLauncher.launch(arrayOf("application/json", "*/*")) }
-        addButton("🔄 Kiểm tra bản cập nhật mới (GitHub Releases)") { checkGitHubUpdate() }
-
-        scroll.addView(box)
-        dialog.setContentView(scroll)
-        dialog.show()
+            .setNegativeButton("Đóng", null)
+            .show()
     }
 
     private fun showSleepTimerDialog() {
         val labels = arrayOf("Tắt hẹn giờ", "15 phút", "30 phút", "45 phút", "60 phút", "90 phút")
         val mins = intArrayOf(0, 15, 30, 45, 60, 90)
         AlertDialog.Builder(this)
-            .setTitle("⏱ Hẹn giờ tắt (Fade-out 10 giây)")
+            .setTitle("Hẹn giờ tắt (Fade-out 10 giây)")
             .setItems(labels) { _, idx ->
                 val m = mins[idx]
                 if (m == 0) {
@@ -909,8 +1070,9 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                     toast("Đã tắt hẹn giờ")
                 } else {
                     sleepTimer.startMinutes(m)
-                    toast("⏱ Đã hẹn giờ tắt sau $m phút")
+                    toast("Đã hẹn giờ tắt sau $m phút")
                 }
+                if (activeTab == AppTab.SETTINGS) refreshSettingsTab()
             }
             .show()
     }
@@ -919,11 +1081,13 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         val presets = AudioEffectsManager.Preset.entries
         val labels = presets.map { it.label }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("🎚 Bộ Lọc Âm Thanh (EQ Native)")
+            .setTitle("Bộ Lọc Âm Thanh (EQ Native)")
             .setSingleChoiceItems(labels, prefs.eqPreset) { d, idx ->
                 prefs.eqPreset = presets[idx].id
                 audioEffects.applyPreset(prefs.eqPreset, prefs.loudnessGainMb)
-                toast("🎚 Đã chọn EQ: ${presets[idx].label}")
+                refreshQuickChips()
+                if (activeTab == AppTab.SETTINGS) refreshSettingsTab()
+                toast("Đã chọn EQ: ${presets[idx].label}")
                 d.dismiss()
             }
             .show()
@@ -933,11 +1097,12 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         val speeds = floatArrayOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
         val labels = speeds.map { "${it}x" }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("⚡ Tốc độ phát")
+            .setTitle("Tốc độ phát")
             .setItems(labels) { _, idx ->
                 prefs.playbackRate = speeds[idx]
                 evalJs("window.__YTCleanPro && window.__YTCleanPro.setPlaybackRate(${speeds[idx]})")
-                toast("⚡ Tốc độ: ${speeds[idx]}x")
+                refreshQuickChips()
+                toast("Tốc độ: ${speeds[idx]}x")
             }
             .show()
     }
@@ -945,46 +1110,21 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     private fun showABLoopDialog() {
         val items = arrayOf("Đặt điểm A (Bắt đầu lặp)", "Đặt điểm B (Kết thúc lặp)", "Xóa lặp A–B")
         AlertDialog.Builder(this)
-            .setTitle("🔁 Lặp đoạn A–B")
+            .setTitle("Lặp đoạn A–B")
             .setItems(items) { _, idx ->
                 when (idx) {
-                    0 -> {
-                        evalJs("window.__YTCleanPro && window.__YTCleanPro.setLoopPointA()")
-                        toast("🔁 Đã đặt điểm A")
-                    }
-                    1 -> {
-                        evalJs("window.__YTCleanPro && window.__YTCleanPro.setLoopPointB()")
-                        toast("🔁 Đã đặt điểm B — Bắt đầu lặp!")
-                    }
-                    2 -> {
-                        evalJs("window.__YTCleanPro && window.__YTCleanPro.clearLoop()")
-                        toast("Đã xóa lặp A–B")
-                    }
+                    0 -> { evalJs("window.__YTCleanPro && window.__YTCleanPro.setLoopPointA()"); toast("Đã đặt điểm A") }
+                    1 -> { evalJs("window.__YTCleanPro && window.__YTCleanPro.setLoopPointB()"); toast("Đã đặt điểm B — Bắt đầu lặp!") }
+                    2 -> { evalJs("window.__YTCleanPro && window.__YTCleanPro.clearLoop()"); toast("Đã xóa lặp A–B") }
                 }
             }
-            .show()
-    }
-
-    private fun showHelmetBtDialog() {
-        val input = EditText(this).apply {
-            hint = "VD: Cardo, Sena, AirPods (để trống = mọi Bluetooth)"
-            setText(prefs.helmetBluetoothName)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("🎧 Tên Bluetooth Mũ Bảo Hiểm")
-            .setView(input)
-            .setPositiveButton("Lưu") { _, _ ->
-                prefs.helmetBluetoothName = input.text.toString().trim()
-                toast("Đã lưu tên Bluetooth mũ")
-            }
-            .setNegativeButton("Hủy", null)
             .show()
     }
 
     private fun showVoiceAnnouncerDialog() {
         val labels = arrayOf("Tắt nhắc giờ", "Nhắc giờ mỗi 30 phút", "Nhắc giờ mỗi 60 phút", "Đọc giờ hiện tại ngay")
         AlertDialog.Builder(this)
-            .setTitle("🗣 Đọc Giờ & Pin (Giọng Tiếng Việt)")
+            .setTitle("Đọc Giờ & Pin (Giọng Tiếng Việt)")
             .setItems(labels) { _, idx ->
                 when (idx) {
                     0 -> { prefs.voiceTimeIntervalMin = 0; voiceAnnouncer.configure(0, prefs.lowBatteryVoiceAlert); toast("Đã tắt nhắc giờ") }
@@ -992,6 +1132,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                     2 -> { prefs.voiceTimeIntervalMin = 60; voiceAnnouncer.configure(60, prefs.lowBatteryVoiceAlert); toast("Nhắc giờ mỗi 60 phút") }
                     3 -> voiceAnnouncer.announceCurrentTime()
                 }
+                if (activeTab == AppTab.SETTINGS) refreshSettingsTab()
             }
             .show()
     }
@@ -1002,54 +1143,15 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             setText(prefs.blockedKeywords)
         }
         AlertDialog.Builder(this)
-            .setTitle("🚫 Lọc Kênh / Từ Khóa")
+            .setTitle("Lọc Kênh / Từ Khóa")
             .setView(input)
             .setPositiveButton("Áp dụng") { _, _ ->
                 prefs.blockedKeywords = input.text.toString()
                 syncAllPreferencesToEngine()
+                if (activeTab == AppTab.SETTINGS) refreshSettingsTab()
                 toast("Đã cập nhật bộ lọc từ khóa")
             }
             .setNegativeButton("Hủy", null)
-            .show()
-    }
-
-    private fun showBookmarksDialog() {
-        val list = BookmarkAndQueueStore.parseBookmarks(prefs.bookmarksJson)
-        if (list.isEmpty()) {
-            toast("Chưa có Bookmark nào")
-            return
-        }
-        val labels = list.map { "${it.title} (${it.timestampSec / 60}:${String.format("%02d", it.timestampSec % 60)})" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("📚 Bookmark đã lưu")
-            .setItems(labels) { _, idx ->
-                val b = list[idx]
-                val sep = if (b.url.contains("?")) "&" else "?"
-                webView.loadUrl("${b.url}${sep}t=${b.timestampSec}s")
-            }
-            .setNeutralButton("Xóa hết") { _, _ ->
-                prefs.bookmarksJson = "[]"
-                toast("Đã xóa toàn bộ Bookmark")
-            }
-            .show()
-    }
-
-    private fun showQueueDialog() {
-        val list = BookmarkAndQueueStore.parseQueue(prefs.queueJson)
-        if (list.isEmpty()) {
-            toast("Hàng chờ cục bộ đang trống")
-            return
-        }
-        val labels = list.mapIndexed { idx, item -> "${idx + 1}. ${item.title}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("📋 Hàng chờ cục bộ")
-            .setItems(labels) { _, idx ->
-                webView.loadUrl(list[idx].url)
-            }
-            .setNeutralButton("Xóa hàng chờ") { _, _ ->
-                prefs.queueJson = "[]"
-                toast("Đã xóa hàng chờ")
-            }
             .show()
     }
 
@@ -1063,10 +1165,9 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 } else {
                     AlertDialog.Builder(this)
                         .setTitle("Phiên bản mới nhất: ${rel.tagName}")
-                        .setMessage("Phiên bản hiện tại: v1.0.0-android\nBạn có muốn mở trang tải bản cập nhật?")
+                        .setMessage("Phiên bản hiện tại: v2.0.0-android\nBạn có muốn mở trang tải bản cập nhật?")
                         .setPositiveButton("Mở GitHub Release") { _, _ ->
-                            val target = rel.apkDownloadUrl ?: rel.htmlUrl
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.apkDownloadUrl ?: rel.htmlUrl)))
                         }
                         .setNegativeButton("Đóng", null)
                         .show()
@@ -1075,16 +1176,33 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
     }
 
-    // --- Lifecycle & System Helpers ---
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (pocketLock.visibility == View.VISIBLE) {
+                    toast("Đang bật Khóa Túi — Nhấn giữ 2 giây để mở")
+                    return
+                }
+                if (activeTab != AppTab.HOME && activeTab != AppTab.MUSIC) {
+                    switchTab(if (isMusicMode) AppTab.MUSIC else AppTab.HOME)
+                    return
+                }
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+    }
+
     private fun extractIncomingUrl(intent: Intent?): String? {
         if (intent == null) return null
-        if (intent.action == Intent.ACTION_VIEW) {
-            return intent.dataString
-        }
+        if (intent.action == Intent.ACTION_VIEW) return intent.dataString
         if (intent.action == Intent.ACTION_SEND) {
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
-            val match = Regex("https?://[^\\s]+").find(shared)
-            return match?.value
+            return Regex("https?://[^\\s]+").find(shared)?.value
         }
         return null
     }
@@ -1093,39 +1211,23 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         super.onNewIntent(intent)
         val url = extractIncomingUrl(intent)
         if (!url.isNullOrBlank()) {
-            isMusicMode = url.contains("music.youtube.com")
-            webView.loadUrl(url)
+            switchTab(if (url.contains("music.youtube.com")) AppTab.MUSIC else AppTab.HOME, reloadUrl = url)
         }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (prefs.autoPipEnabled && isCurrentlyPlaying && !prefs.audioOnlyMode && riderHud.visibility != View.VISIBLE) {
+        if (prefs.autoPipEnabled && isCurrentlyPlaying && !prefs.audioOnlyMode && activeTab != AppTab.RIDER) {
             PipController.enterPip(this, isCurrentlyPlaying)
         }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        floatingBar.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (pocketLock.visibility == View.VISIBLE) {
-            toast("🔒 Đang bật Khóa Túi — Nhấn giữ 2 giây để mở")
-            return
-        }
-        if (riderHud.visibility == View.VISIBLE) {
-            riderHud.visibility = View.GONE
-            floatingBar.visibility = View.VISIBLE
-            return
-        }
-        if (webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            super.onBackPressed()
-        }
+        val vis = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+        topBar.visibility = vis
+        bottomNav.visibility = vis
+        quickBar.visibility = if (!isInPictureInPictureMode && (activeTab == AppTab.HOME || activeTab == AppTab.MUSIC)) View.VISIBLE else View.GONE
     }
 
     private fun bindPlaybackService() {
@@ -1165,6 +1267,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     }
 
     override fun onDestroy() {
+        oauthPopupDialog?.dismiss()
         try { unregisterReceiver(pipReceiver) } catch (_: Throwable) {}
         if (serviceBound) {
             try { unbindService(serviceConnection) } catch (_: Throwable) {}
@@ -1182,5 +1285,10 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
 
     private fun toast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        private const val CLEAN_CHROME_MOBILE_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.200 Mobile Safari/537.36"
     }
 }
