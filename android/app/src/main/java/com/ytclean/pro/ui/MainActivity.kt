@@ -167,6 +167,20 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
     }
 
+    private val googleLoginLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            CookieManager.getInstance().flush()
+            val signedIn = isGoogleSignedIn()
+            topBar.updateAccountLoggedIn(signedIn)
+            if (signedIn || result.resultCode == RESULT_OK) {
+                switchTab(AppTab.HOME, reloadUrl = "https://m.youtube.com/")
+                refreshSettingsTab()
+                toast("Đăng nhập Google thành công!")
+            } else {
+                refreshSettingsTab()
+            }
+        }
+
     private val voiceSearchLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -587,7 +601,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         ws.cacheMode = WebSettings.LOAD_DEFAULT
         ws.setSupportMultipleWindows(true)
         ws.javaScriptCanOpenWindowsAutomatically = true
-        ws.userAgentString = CLEAN_CHROME_MOBILE_UA
+        ws.userAgentString = GoogleLoginActivity.buildExactSystemChromeUa(this)
 
         // Strip X-Requested-With header so accounts.google.com does not reject as embedded WebView
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
@@ -720,6 +734,14 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 }
 
                 val host = (uri.host ?: "").lowercase()
+                // Route ANY YouTube/Google sign-in link (even tapped inside webpage) to clean GoogleLoginActivity
+                if (!isPopup && (host.startsWith("accounts.google.") ||
+                        (host.endsWith("youtube.com") && (uri.path ?: "").lowercase().startsWith("/signin")))
+                ) {
+                    googleLoginLauncher.launch(Intent(this@MainActivity, GoogleLoginActivity::class.java))
+                    return true
+                }
+
                 // Keep ALL Google regional ccTLDs (accounts.google.com.vn, CheckCookie, SetSID) & YouTube inside WebView
                 if (AdBlockUrlFilter.isGoogleAuthUrl(urlStr) ||
                     AdBlockUrlFilter.isInternalGoogleOrYouTubeHost(host)
@@ -807,15 +829,8 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
 
     // --- SettingsActions Implementation ---
     override fun onGoogleLogin() {
-        inGoogleLoginFlow = true
         topBar.clearSearchFocus()
-        switchTab(
-            AppTab.HOME,
-            reloadUrl = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&continue=https%3A%2F%2Fm.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Dm%26next%3Dhttps%253A%252F%252Fm.youtube.com%252F"
-        )
-        webView.requestFocus(View.FOCUS_DOWN)
-        webView.requestFocusFromTouch()
-        toast("Đang mở trang Đăng nhập Google an toàn...")
+        googleLoginLauncher.launch(Intent(this, GoogleLoginActivity::class.java))
     }
 
     override fun onGoogleLogout() {
