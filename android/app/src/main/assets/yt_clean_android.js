@@ -334,10 +334,51 @@
     html.ytc-amoled, html.ytc-amoled body,
     html.ytc-amoled ytm-app, html.ytc-amoled ytd-app,
     html.ytc-amoled ytm-mobile-topbar-renderer,
-    html.ytc-amoled ytm-pivot-bar-renderer {
+    html.ytc-amoled ytm-pivot-bar-renderer,
+    html.ytc-amoled ytm-watch,
+    html.ytc-amoled ytm-single-column-watch-next-results-renderer,
+    html.ytc-amoled ytm-item-section-renderer {
+      color-scheme: dark !important;
       background-color: #000000 !important;
+      color: #f8fafc !important;
       --yt-spec-base-background: #000000 !important;
-      --yt-spec-raised-background: #0a0a0a !important;
+      --yt-spec-raised-background: #0f0f23 !important;
+      --yt-spec-menu-background: #1b1b30 !important;
+      --yt-spec-text-primary: #f8fafc !important;
+      --yt-spec-text-secondary: #94a3b8 !important;
+      --yt-spec-icon-active-other: #f8fafc !important;
+      --yt-spec-icon-inactive: #94a3b8 !important;
+      --yt-spec-brand-icon-inactive: #cbd5e1 !important;
+      --yt-spec-outline: #27273b !important;
+    }
+    html.ytc-amoled .slim-video-information-title,
+    html.ytc-amoled .slim-video-information-title *,
+    html.ytc-amoled .slim-owner-channel-name,
+    html.ytc-amoled .slim-owner-channel-name *,
+    html.ytc-amoled .media-item-headline,
+    html.ytc-amoled .media-item-headline *,
+    html.ytc-amoled .comment-text,
+    html.ytc-amoled .yt-core-attributed-string,
+    html.ytc-amoled h1, html.ytc-amoled h2, html.ytc-amoled h3, html.ytc-amoled h4 {
+      color: #f8fafc !important;
+    }
+    html.ytc-amoled .slim-video-information-subtitle,
+    html.ytc-amoled .slim-video-information-subtitle *,
+    html.ytc-amoled .subhead,
+    html.ytc-amoled .ytm-badge-and-byline-renderer,
+    html.ytc-amoled .ytm-badge-and-byline-renderer * {
+      color: #94a3b8 !important;
+    }
+    html.ytc-amoled .yt-spec-button-shape-next--mono.yt-spec-button-shape-next--tonal,
+    html.ytc-amoled .yt-spec-button-shape-next--mono.yt-spec-button-shape-next--outline,
+    html.ytc-amoled ytm-comments-entry-point-header-renderer {
+      background-color: #1b1b30 !important;
+      color: #f8fafc !important;
+    }
+    html.ytc-amoled c3-icon,
+    html.ytc-amoled .yt-icon-shape svg {
+      fill: #e2e8f0 !important;
+      color: #e2e8f0 !important;
     }
     html.ytc-hide-shorts ytm-reel-shelf-renderer,
     html.ytc-hide-shorts ytd-reel-shelf-renderer,
@@ -476,12 +517,15 @@
     }
 
     if (video) {
-      // Layer-3 SSAI ad skipper fallback
+      // Layer-3 SSAI ad skipper fallback (require actual ad overlay/skip marker so real videos are never skipped)
       const player = document.querySelector(".html5-video-player");
-      if (state.adBlock && player && player.classList.contains("ad-showing")) {
+      const hasAdOverlay = !!document.querySelector(
+        ".ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-text"
+      );
+      if (state.adBlock && player && player.classList.contains("ad-showing") && hasAdOverlay) {
         const skipBtn = document.querySelector(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern");
         if (skipBtn) skipBtn.click();
-        if (isFinite(video.duration) && video.duration > 0) {
+        if (isFinite(video.duration) && video.duration > 0 && video.duration < 180) {
           video.currentTime = video.duration;
         }
         video.muted = true;
@@ -522,13 +566,16 @@
         confirmBtn.click();
       }
 
-      // Sync playback state to Android MediaSession + ForegroundService
+      // Sync playback state to Android MediaSession + ForegroundService (on state change or every 2s while playing)
       const meta = readMetadata();
       const playing = !video.paused && !video.ended;
-      if (playing !== state.lastPlaying || meta.title !== state.lastTitle || meta.channel !== state.lastChannel) {
+      const nowMs = Date.now();
+      const periodicSync = playing && (nowMs - (state.lastSyncMs || 0) >= 2000);
+      if (playing !== state.lastPlaying || meta.title !== state.lastTitle || meta.channel !== state.lastChannel || periodicSync) {
         state.lastPlaying = playing;
         state.lastTitle = meta.title;
         state.lastChannel = meta.channel;
+        state.lastSyncMs = nowMs;
         try {
           const b = bridge();
           if (b && typeof b.onPlaybackState === "function") {

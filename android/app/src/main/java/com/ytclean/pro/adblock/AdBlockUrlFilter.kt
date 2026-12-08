@@ -81,11 +81,11 @@ object AdBlockUrlFilter {
         val host = uri?.host ?: extractHostFallback(lower)
         if (host.isEmpty()) return false
 
-        // Never break Google login, thumbnails, or SponsorBlock/RYD
+        // Never break Google login, thumbnails, video streams, or SponsorBlock/RYD
         for (allowed in ALLOW_HOSTS) {
             if (host == allowed || host.endsWith(".$allowed")) {
-                // Exception: googlevideo ad playback markers
-                if (allowed == "googlevideo.com" && (lower.contains("&ctier=l") || lower.contains("&oad="))) {
+                // Only block explicit ad playback marker on googlevideo (never block normal ctier streams)
+                if (allowed == "googlevideo.com" && lower.contains("&oad=")) {
                     return true
                 }
                 return false

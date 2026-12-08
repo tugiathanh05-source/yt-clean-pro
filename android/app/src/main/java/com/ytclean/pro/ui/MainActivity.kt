@@ -486,12 +486,18 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         bottomNav.selectTab(tab)
 
         val isWebTab = (tab == AppTab.HOME || tab == AppTab.MUSIC)
-        webView.visibility = if (isWebTab) View.VISIBLE else View.GONE
-        quickBar.visibility = if (isWebTab) View.VISIBLE else View.GONE
+        // CRITICAL: Keep webView ALWAYS View.VISIBLE underneath opaque native tabs
+        // so switching to Rider / Library / Settings NEVER pauses WebView audio/video!
+        webView.visibility = View.VISIBLE
+        quickBar.visibility = if (isWebTab && !AdBlockUrlFilter.isGoogleAuthUrl(webView.url)) View.VISIBLE else View.GONE
         riderTab.visibility = if (tab == AppTab.RIDER) View.VISIBLE else View.GONE
         libraryTab.visibility = if (tab == AppTab.LIBRARY) View.VISIBLE else View.GONE
         settingsTab.visibility = if (tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
         miniPlayer.visibility = if (tab == AppTab.LIBRARY || tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
+
+        if (tab == AppTab.RIDER) riderTab.bringToFront()
+        if (tab == AppTab.LIBRARY) libraryTab.bringToFront()
+        if (tab == AppTab.SETTINGS) settingsTab.bringToFront()
 
         when (tab) {
             AppTab.HOME -> {
@@ -590,6 +596,16 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(target, true)
+        if (!isPopup && prefs.amoledBlackEnabled) {
+            val existing = CookieManager.getInstance().getCookie("https://m.youtube.com") ?: ""
+            if (!existing.contains("f6=400")) {
+                CookieManager.getInstance().setCookie(
+                    "https://.youtube.com",
+                    "PREF=f6=400; Domain=.youtube.com; Path=/; Secure"
+                )
+                CookieManager.getInstance().flush()
+            }
+        }
 
         if (!isPopup) {
             target.addJavascriptInterface(JsBridge(this), "YTCleanBridge")
@@ -845,6 +861,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         currentTitle = title
         currentChannel = channel
         if (videoId.isNotBlank()) currentVideoId = videoId
+        android.util.Log.i("YTCleanPlay", "playing=$playing pos=${positionMs}ms dur=${durationMs}ms title=$title")
 
         mainHandler.post {
             if (playing) audioFocus.requestFocus()
