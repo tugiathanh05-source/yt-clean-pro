@@ -33,6 +33,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -121,6 +122,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     private var currentVideoId = ""
     private var currentSpeedKmh = 0
     private var isMusicMode = false
+    private var inGoogleLoginFlow = false
 
     // Hardware Volume Key long-press for gloves/pocket control
     private var volLongPressHandled = false
@@ -635,15 +637,27 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 CookieManager.getInstance().flush()
-                topBar.updateAccountLoggedIn(isGoogleSignedIn())
+                val signedIn = isGoogleSignedIn()
+                topBar.updateAccountLoggedIn(signedIn)
 
                 val isAuth = AdBlockUrlFilter.isGoogleAuthUrl(url)
                 if (!isPopup) {
                     if (isAuth) {
+                        inGoogleLoginFlow = true
                         quickBar.visibility = View.GONE
                         topBar.clearSearchFocus()
                         webView.requestFocus(View.FOCUS_DOWN)
+                        // If Google landed on myaccount.google.* after successful login, auto-return to YouTube
+                        if (signedIn && url != null && url.lowercase().contains("myaccount.google.")) {
+                            inGoogleLoginFlow = false
+                            webView.loadUrl("https://m.youtube.com/")
+                            toast("Đăng nhập Google thành công! Đang quay lại YouTube...")
+                        }
                     } else {
+                        if (inGoogleLoginFlow && signedIn && url != null && url.contains("youtube.com")) {
+                            inGoogleLoginFlow = false
+                            toast("Đăng nhập Google thành công!")
+                        }
                         if (activeTab == AppTab.HOME || activeTab == AppTab.MUSIC) {
                             quickBar.visibility = View.VISIBLE
                         }
@@ -653,19 +667,62 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                             prefs.lastUrl = url
                         }
                     }
+                } else if (signedIn && url != null && url.contains("youtube.com")) {
+                    // Login finished inside OAuth popup -> close popup and refresh main WebView into YouTube
+                    oauthPopupDialog?.dismiss()
+                    oauthPopupDialog = null
+                    inGoogleLoginFlow = false
+                    webView.loadUrl("https://m.youtube.com/")
+                    toast("Đăng nhập Google thành công!")
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (!isPopup && request?.isForMainFrame == true) {
+                    val failedUrl = request.url?.toString() ?: ""
+                    // Recover cleanly if a post-login redirect or custom scheme fails
+                    if (inGoogleLoginFlow || failedUrl.startsWith("intent://") || failedUrl.startsWith("vnd.youtube:")) {
+                        CookieManager.getInstance().flush()
+                        inGoogleLoginFlow = false
+                        view?.post {
+                            view.loadUrl("https://m.youtube.com/")
+                            if (isGoogleSignedIn()) toast("Đăng nhập thành công! Đã quay lại YouTube")
+                        }
+                    }
                 }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val uri = request?.url ?: return false
                 val urlStr = uri.toString()
+                val scheme = (uri.scheme ?: "").lowercase()
+
+                // Never let intent:// or vnd.youtube:// escape to stock YouTube or cause ERR_UNKNOWN_URL_SCHEME
+                if (scheme == "intent" || scheme == "vnd.youtube" || scheme == "youtube") {
+                    val fallback = AdBlockUrlFilter.extractFallbackUrlFromIntentUri(urlStr)
+                    CookieManager.getInstance().flush()
+                    if (isPopup) {
+                        oauthPopupDialog?.dismiss()
+                        oauthPopupDialog = null
+                    }
+                    inGoogleLoginFlow = false
+                    webView.loadUrl(fallback)
+                    return true
+                }
+
+                if (scheme != "http" && scheme != "https") {
+                    return true
+                }
+
                 val host = (uri.host ?: "").lowercase()
+                // Keep ALL Google regional ccTLDs (accounts.google.com.vn, CheckCookie, SetSID) & YouTube inside WebView
                 if (AdBlockUrlFilter.isGoogleAuthUrl(urlStr) ||
-                    host.endsWith("youtube.com") ||
-                    host == "youtu.be" ||
-                    host.endsWith("google.com") ||
-                    host.endsWith("googleapis.com") ||
-                    host.endsWith("gstatic.com")
+                    AdBlockUrlFilter.isInternalGoogleOrYouTubeHost(host)
                 ) {
                     return false
                 }
@@ -713,7 +770,13 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 oauthPopupDialog?.dismiss()
                 oauthPopupDialog = null
                 CookieManager.getInstance().flush()
-                topBar.updateAccountLoggedIn(isGoogleSignedIn())
+                val signedIn = isGoogleSignedIn()
+                topBar.updateAccountLoggedIn(signedIn)
+                if (signedIn) {
+                    inGoogleLoginFlow = false
+                    webView.loadUrl("https://m.youtube.com/")
+                    toast("Đăng nhập Google thành công!")
+                }
             }
 
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -744,10 +807,11 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
 
     // --- SettingsActions Implementation ---
     override fun onGoogleLogin() {
+        inGoogleLoginFlow = true
         topBar.clearSearchFocus()
         switchTab(
             AppTab.HOME,
-            reloadUrl = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F"
+            reloadUrl = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&continue=https%3A%2F%2Fm.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Dm%26next%3Dhttps%253A%252F%252Fm.youtube.com%252F"
         )
         webView.requestFocus(View.FOCUS_DOWN)
         webView.requestFocusFromTouch()

@@ -61,13 +61,55 @@ object AdBlockUrlFilter {
         if (urlString.isNullOrBlank()) return false
         val lower = urlString.lowercase(Locale.US)
         val host = extractHostFallback(lower)
-        return host == "accounts.google.com" ||
-            host.endsWith(".accounts.google.com") ||
+        if (host.isEmpty()) return false
+        return host.startsWith("accounts.google.") ||
+            host.contains(".accounts.google.") ||
             host == "accounts.youtube.com" ||
-            host == "myaccount.google.com" ||
-            host == "gds.google.com" ||
+            host.startsWith("myaccount.google.") ||
+            host.startsWith("gds.google.") ||
+            host.startsWith("consent.google.") ||
             host.endsWith(".gstatic.com") ||
-            host == "apis.google.com"
+            host == "gstatic.com" ||
+            host == "apis.google.com" ||
+            (host.contains(".google.") && (lower.contains("/servicelogin") || lower.contains("/checkcookie") || lower.contains("/setsid") || lower.contains("/signin") || lower.contains("/o/oauth")))
+    }
+
+    fun isInternalGoogleOrYouTubeHost(host: String): Boolean {
+        val h = host.lowercase(Locale.US)
+        return h == "youtube.com" ||
+            h.endsWith(".youtube.com") ||
+            h == "youtu.be" ||
+            h == "google.com" ||
+            h.endsWith(".google.com") ||
+            h.contains(".google.") ||
+            h == "gstatic.com" ||
+            h.endsWith(".gstatic.com") ||
+            h.endsWith(".googleapis.com") ||
+            h.endsWith(".googleusercontent.com")
+    }
+
+    fun extractFallbackUrlFromIntentUri(intentUrl: String): String {
+        val marker = "S.browser_fallback_url="
+        val idx = intentUrl.indexOf(marker)
+        if (idx >= 0) {
+            val start = idx + marker.length
+            val end = intentUrl.indexOf(';', start).let { if (it < 0) intentUrl.length else it }
+            val encoded = intentUrl.substring(start, end)
+            return try {
+                java.net.URLDecoder.decode(encoded, "UTF-8")
+            } catch (_: Throwable) {
+                "https://m.youtube.com/"
+            }
+        }
+        if (intentUrl.startsWith("intent://")) {
+            val stripped = intentUrl.removePrefix("intent://")
+            val hashIdx = stripped.indexOf("#Intent")
+            val pathPart = if (hashIdx >= 0) stripped.substring(0, hashIdx) else stripped
+            if (pathPart.contains("youtube.com") || pathPart.contains("youtu.be")) {
+                return "https://$pathPart"
+            }
+        }
+        return "https://m.youtube.com/"
     }
 
     fun shouldBlock(urlString: String?, adBlockEnabled: Boolean = true): Boolean {

@@ -30,9 +30,20 @@ class CoreModulesUnitTest {
         assertFalse(AdBlockUrlFilter.shouldBlock("https://googleads.g.doubleclick.net/pagead/id", adBlockEnabled = false))
 
         assertTrue(AdBlockUrlFilter.isGoogleAuthUrl("https://accounts.google.com/ServiceLogin?service=youtube"))
+        assertTrue(AdBlockUrlFilter.isGoogleAuthUrl("https://accounts.google.com.vn/CheckCookie?continue=https://m.youtube.com/"))
+        assertTrue(AdBlockUrlFilter.isGoogleAuthUrl("https://accounts.youtube.com/accounts/SetSID?ssdc=1"))
         assertTrue(AdBlockUrlFilter.isGoogleAuthUrl("https://myaccount.google.com/"))
         assertTrue(AdBlockUrlFilter.isGoogleAuthUrl("https://ssl.gstatic.com/accounts/static/login.js"))
         assertFalse(AdBlockUrlFilter.isGoogleAuthUrl("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
+
+        assertTrue(AdBlockUrlFilter.isInternalGoogleOrYouTubeHost("accounts.google.com.vn"))
+        assertTrue(AdBlockUrlFilter.isInternalGoogleOrYouTubeHost("m.youtube.com"))
+        assertFalse(AdBlockUrlFilter.isInternalGoogleOrYouTubeHost("example.com"))
+
+        val fb = AdBlockUrlFilter.extractFallbackUrlFromIntentUri(
+            "intent://m.youtube.com/watch?v=abc#Intent;package=com.google.android.youtube;S.browser_fallback_url=https%3A%2F%2Fm.youtube.com%2F;end"
+        )
+        assertEquals("https://m.youtube.com/", fb)
     }
 
     @Test
