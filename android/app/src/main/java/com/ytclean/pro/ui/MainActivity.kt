@@ -87,6 +87,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     private lateinit var shellColumn: LinearLayout
     private lateinit var topBar: TopBarView
     private lateinit var quickBar: QuickActionBar
+    private lateinit var musicMoodBar: MusicMoodBar
     private lateinit var contentStack: FrameLayout
     private lateinit var webView: CleanWebView
     private lateinit var riderTab: RiderTabView
@@ -96,6 +97,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     private lateinit var bottomNav: BottomNavBar
 
     private lateinit var fullscreenContainer: FrameLayout
+    private lateinit var fullMusicPlayer: FullMusicPlayerOverlay
     private lateinit var pocketLock: PocketRainLockOverlay
     private lateinit var nightDimmerView: View
 
@@ -357,6 +359,20 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 44)
         ))
 
+        // 2b. Official YouTube Music Mood & Studio Bar (visible on Tab YT Music)
+        musicMoodBar = MusicMoodBar(
+            context = this,
+            onOpenFullPlayer = { openFullMusicPlayer() },
+            onMoodSelected = { label, targetUrl ->
+                isMusicMode = true
+                webView.loadUrl(targetUrl)
+                toast("YT Music: $label")
+            }
+        ).apply { visibility = View.GONE }
+        shellColumn.addView(musicMoodBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 44)
+        ))
+
         // 3. Center Content Stack (WebView + RiderTab + LibraryTab + SettingsTab)
         contentStack = FrameLayout(this).apply {
             setBackgroundColor(UiKit.COLOR_BG_AMOLED)
@@ -438,10 +454,10 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
-        // 4. Persistent Native Mini-Player (58dp)
+        // 4. Persistent Native Mini-Player (58dp) — tap opens Full-Screen Native YT Music Player!
         miniPlayer = NativeMiniPlayer(
             context = this,
-            onExpandVideo = { switchTab(if (isMusicMode) AppTab.MUSIC else AppTab.HOME) },
+            onExpandVideo = { openFullMusicPlayer() },
             onPrev = { onMediaPrev() },
             onPlayPause = { evalJs("window.__YTCleanPro && window.__YTCleanPro.togglePlayPause()") },
             onNext = { onMediaNext() }
@@ -476,6 +492,55 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
+        // Full-Screen Native YouTube Music Player Overlay (Song/Video, Album Art, SeekBar, Lyrics, Up Next, EQ)
+        fullMusicPlayer = FullMusicPlayerOverlay(
+            context = this,
+            onCollapse = { },
+            onSwitchSongVideoMode = { audioOnly ->
+                prefs.audioOnlyMode = audioOnly
+                syncAllPreferencesToEngine()
+                refreshQuickChips()
+                toast(if (audioOnly) "Chế độ Bài hát (Audio-Only tiết kiệm 70% 4G)" else "Chế độ Video")
+            },
+            onPipClick = { PipController.enterPip(this, isCurrentlyPlaying) },
+            onSleepTimerClick = { showSleepTimerDialog() },
+            onBookmarkClick = { saveCurrentBookmark() },
+            onAddQueueClick = { addCurrentToQueue() },
+            onSeekToSec = { sec -> evalJs("window.__YTCleanPro && window.__YTCleanPro.seekTo($sec)") },
+            onPrev = { onMediaPrev() },
+            onPlayPause = { evalJs("window.__YTCleanPro && window.__YTCleanPro.togglePlayPause()") },
+            onNext = { onMediaNext() },
+            onToggleLoopOne = { enabled ->
+                evalJs("window.__YTCleanPro && window.__YTCleanPro.setLoopOne($enabled)")
+                toast(if (enabled) "Đã bật Lặp lại 1 bài" else "Đã tắt Lặp lại 1 bài")
+            },
+            onOpenTrackUrl = { url ->
+                fullMusicPlayer.visibility = View.GONE
+                switchTab(if (url.contains("music.youtube.com")) AppTab.MUSIC else AppTab.HOME, reloadUrl = url)
+            },
+            onOpenLyricsSearch = { q ->
+                fullMusicPlayer.visibility = View.GONE
+                performSearch(q)
+            },
+            onEqClick = { showEqDialog() },
+            onSpeedClick = { showSpeedDialog() },
+            onMonoToggle = {
+                prefs.monoMixEnabled = !prefs.monoMixEnabled
+                syncAllPreferencesToEngine()
+                refreshQuickChips()
+                toast(if (prefs.monoMixEnabled) "Đã bật Nghe 1 Tai An Toàn (Mono L+R)" else "Đã chuyển về Stereo")
+            },
+            onPocketLockClick = { pocketLock.lock() }
+        )
+        ViewCompat.setOnApplyWindowInsetsListener(fullMusicPlayer) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        rootFrame.addView(fullMusicPlayer, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
         // Pocket & Rain Touch Lock Overlay
         pocketLock = PocketRainLockOverlay(this) {
             toast("Đã mở khóa cảm ứng")
@@ -505,7 +570,8 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         // CRITICAL: Keep webView ALWAYS View.VISIBLE underneath opaque native tabs
         // so switching to Rider / Library / Settings NEVER pauses WebView audio/video!
         webView.visibility = View.VISIBLE
-        quickBar.visibility = if (isWebTab && !AdBlockUrlFilter.isGoogleAuthUrl(webView.url)) View.VISIBLE else View.GONE
+        quickBar.visibility = if (tab == AppTab.HOME && !AdBlockUrlFilter.isGoogleAuthUrl(webView.url)) View.VISIBLE else View.GONE
+        musicMoodBar.visibility = if (tab == AppTab.MUSIC && !AdBlockUrlFilter.isGoogleAuthUrl(webView.url)) View.VISIBLE else View.GONE
         riderTab.visibility = if (tab == AppTab.RIDER) View.VISIBLE else View.GONE
         libraryTab.visibility = if (tab == AppTab.LIBRARY) View.VISIBLE else View.GONE
         settingsTab.visibility = if (tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
@@ -672,8 +738,12 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                             inGoogleLoginFlow = false
                             toast("Đăng nhập Google thành công!")
                         }
-                        if (activeTab == AppTab.HOME || activeTab == AppTab.MUSIC) {
+                        if (activeTab == AppTab.HOME) {
                             quickBar.visibility = View.VISIBLE
+                            musicMoodBar.visibility = View.GONE
+                        } else if (activeTab == AppTab.MUSIC) {
+                            quickBar.visibility = View.GONE
+                            musicMoodBar.visibility = View.VISIBLE
                         }
                         injectEngine()
                         syncAllPreferencesToEngine()
@@ -947,6 +1017,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             playbackService?.updatePlaybackState(playing, title, channel, positionMs, durationMs)
             riderTab.updateNowPlaying(title, playing, currentSpeedKmh)
             miniPlayer.update(title, channel, playing)
+            fullMusicPlayer.updatePlayback(playing, title, channel, positionMs, durationMs, currentVideoId)
             if (isInPictureInPictureMode) {
                 try {
                     setPictureInPictureParams(PipController.buildParams(this, playing))
@@ -1294,11 +1365,27 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
     }
 
+    private fun openFullMusicPlayer() {
+        fullMusicPlayer.bindData(
+            BookmarkAndQueueStore.parseQueue(prefs.queueJson),
+            BookmarkAndQueueStore.parseRidePlaylists(prefs.quickRidePlaylistsJson),
+            prefs.audioOnlyMode
+        )
+        fullMusicPlayer.visibility = View.VISIBLE
+        fullMusicPlayer.bringToFront()
+        pocketLock.bringToFront()
+        nightDimmerView.bringToFront()
+    }
+
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (pocketLock.visibility == View.VISIBLE) {
                     toast("Đang bật Khóa Túi — Nhấn giữ 2 giây để mở")
+                    return
+                }
+                if (fullMusicPlayer.visibility == View.VISIBLE) {
+                    fullMusicPlayer.visibility = View.GONE
                     return
                 }
                 if (activeTab != AppTab.HOME && activeTab != AppTab.MUSIC) {
@@ -1397,6 +1484,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         voiceAnnouncer.release()
         audioEffects.release()
         audioFocus.abandonFocus()
+        fullMusicPlayer.shutdown()
         bgExecutor.shutdownNow()
         super.onDestroy()
     }

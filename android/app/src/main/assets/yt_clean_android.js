@@ -400,7 +400,11 @@
       filter: brightness(0) !important;
     }
     html.ytc-native-shell ytm-mobile-topbar-renderer,
-    html.ytc-native-shell ytm-pivot-bar-renderer {
+    html.ytc-native-shell ytm-pivot-bar-renderer,
+    ytmusic-mealbar-promo-renderer,
+    ytmusic-app-install-banner-renderer,
+    .ytmusic-upsell-dialog-renderer,
+    tp-yt-paper-dialog:has(ytmusic-mealbar-promo-renderer) {
       display: none !important;
     }
     html.ytc-native-shell .page-container {
@@ -683,6 +687,15 @@
       const v = getActiveVideo();
       if (!v) return;
       v.currentTime = Math.max(0, (v.currentTime || 0) + Number(deltaSec || 0));
+    },
+    seekTo(sec) {
+      const v = getActiveVideo();
+      if (!v || !isFinite(Number(sec))) return;
+      v.currentTime = Math.max(0, Number(sec));
+    },
+    setLoopOne(enabled) {
+      const v = getActiveVideo();
+      if (v) v.loop = !!enabled;
     },
     nextTrack() {
       const nextBtn =

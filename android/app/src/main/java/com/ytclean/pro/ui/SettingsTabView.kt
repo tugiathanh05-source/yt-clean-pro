@@ -148,7 +148,7 @@ class SettingsTabView(
         val sysCard = createCard(R.drawable.ic_settings, "SAO LƯU & CẬP NHẬT")
         sysCard.addView(actionRow("Sao lưu toàn bộ cài đặt (JSON)", "Xuất Bookmark, Hàng chờ, Playlist & cấu hình") { actions.onExportJson() })
         sysCard.addView(actionRow("Khôi phục cài đặt từ file JSON", "Nhập lại cấu hình đã lưu trước đó") { actions.onImportJson() })
-        sysCard.addView(actionRow("Kiểm tra bản cập nhật GitHub Release", "Phiên bản hiện tại: YT Clean Pro v2.0.4") { actions.onCheckUpdate() })
+        sysCard.addView(actionRow("Kiểm tra bản cập nhật GitHub Release", "Phiên bản hiện tại: YT Clean Pro v3.0.0") { actions.onCheckUpdate() })
         root.addView(sysCard, cardLp())
     }
 
