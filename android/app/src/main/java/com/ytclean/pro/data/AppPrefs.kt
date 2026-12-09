@@ -57,6 +57,10 @@ class AppPrefs(context: Context) {
         get() = prefs.getFloat("playback_rate", 1.0f)
         set(v) = prefs.edit().putFloat("playback_rate", v).apply()
 
+    var preferredQuality: String
+        get() = prefs.getString("preferred_quality", "hd720") ?: "hd720"
+        set(v) = prefs.edit().putString("preferred_quality", v).apply()
+
     var eqPreset: Int
         get() = prefs.getInt("eq_preset", 0) // 0=Off, 1=Bass, 2=WindRider, 3=VocalPodcast, 4=Balanced
         set(v) = prefs.edit().putInt("eq_preset", v).apply()
@@ -142,6 +146,7 @@ class AppPrefs(context: Context) {
         o.put("audioOnly", audioOnlyMode)
         o.put("monoMix", monoMixEnabled)
         o.put("playbackRate", playbackRate.toDouble())
+        o.put("preferredQuality", preferredQuality)
         o.put("blockedKeywords", blockedKeywords)
         return o.toString()
     }

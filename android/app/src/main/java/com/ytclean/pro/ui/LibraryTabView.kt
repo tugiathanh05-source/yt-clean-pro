@@ -14,10 +14,13 @@ import com.ytclean.pro.data.VideoBookmark
 
 /**
  * Dedicated Native Library Tab (Tab 4):
- * Displays saved Timestamp Bookmarks and Local Play Queue as OLED Material cards.
+ * 1. Official YouTube 6-Tile Personal Hub (Subscriptions, History, Watch Later, Liked, Trending, Playlists)
+ * 2. Saved Timestamp Bookmarks
+ * 3. Local Play Queue
  */
 class LibraryTabView(
     context: Context,
+    private val onOpenYouTubeFeed: (String) -> Unit,
     private val onOpenBookmark: (VideoBookmark) -> Unit,
     private val onDeleteBookmark: (Int) -> Unit,
     private val onOpenQueueItem: (QueueItem) -> Unit,
@@ -36,12 +39,29 @@ class LibraryTabView(
             setPadding(UiKit.dp(context, 16), UiKit.dp(context, 14), UiKit.dp(context, 16), UiKit.dp(context, 24))
         }
 
+        // 1. Official YouTube 6-Tile Quick Hub (3 rows x 2 columns)
+        root.addView(sectionHeader(R.drawable.ic_home, "YOUTUBE CỦA BẠN (TRUY CẬP 1 CHẠM)"))
+        root.addView(hubRow(
+            R.drawable.ic_account, "Kênh đăng ký", "https://m.youtube.com/feed/subscriptions",
+            R.drawable.ic_timer, "Lịch sử xem", "https://m.youtube.com/feed/history"
+        ))
+        root.addView(hubRow(
+            R.drawable.ic_bookmark, "Xem sau", "https://m.youtube.com/playlist?list=WL",
+            R.drawable.ic_heart, "Video đã thích", "https://m.youtube.com/playlist?list=LL"
+        ))
+        root.addView(hubRow(
+            R.drawable.ic_bolt, "Thịnh hành", "https://m.youtube.com/feed/trending",
+            R.drawable.ic_library, "Playlist YouTube", "https://m.youtube.com/feed/library"
+        ))
+
+        // 2. Local Bookmarks
         root.addView(sectionHeader(R.drawable.ic_bookmark, "BOOKMARK MỐC THỜI GIAN"))
         bookmarkList = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         root.addView(bookmarkList, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = UiKit.dp(context, 20) })
+        ).apply { bottomMargin = UiKit.dp(context, 18) })
 
+        // 3. Local Play Queue
         root.addView(sectionHeader(R.drawable.ic_queue, "HÀNG CHỜ CỤC BỘ (LOCAL QUEUE)"))
         queueList = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         root.addView(queueList, LinearLayout.LayoutParams(
@@ -51,11 +71,51 @@ class LibraryTabView(
         addView(root)
     }
 
+    private fun hubRow(
+        icon1: Int, label1: String, url1: String,
+        icon2: Int, label2: String, url2: String
+    ): LinearLayout {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = UiKit.dp(context, 10) }
+        }
+        row.addView(hubTile(icon1, label1, url1), LinearLayout.LayoutParams(0, UiKit.dp(context, 54), 1f).apply {
+            rightMargin = UiKit.dp(context, 5)
+        })
+        row.addView(hubTile(icon2, label2, url2), LinearLayout.LayoutParams(0, UiKit.dp(context, 54), 1f).apply {
+            leftMargin = UiKit.dp(context, 5)
+        })
+        return row
+    }
+
+    private fun hubTile(iconRes: Int, label: String, url: String): LinearLayout {
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            contentDescription = "YT Hub $label"
+            background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_CARD, 14, UiKit.COLOR_BORDER, 1)
+            setPadding(UiKit.dp(context, 14), 0, UiKit.dp(context, 10), 0)
+            setOnClickListener { onOpenYouTubeFeed(url) }
+            addView(UiKit.iconView(context, iconRes, 20, UiKit.COLOR_ACCENT_GREEN))
+            addView(TextView(context).apply {
+                text = label
+                textSize = 13f
+                setTextColor(UiKit.COLOR_TEXT_PRIMARY)
+                setTypeface(null, Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(UiKit.dp(context, 10), 0, 0, 0)
+            })
+        }
+    }
+
     private fun sectionHeader(iconRes: Int, title: String): LinearLayout {
         return LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, UiKit.dp(context, 4), 0, UiKit.dp(context, 10))
+            setPadding(0, UiKit.dp(context, 6), 0, UiKit.dp(context, 10))
             addView(UiKit.iconView(context, iconRes, 18, UiKit.COLOR_ACCENT_GREEN))
             addView(TextView(context).apply {
                 text = title
@@ -98,7 +158,7 @@ class LibraryTabView(
             textSize = 13f
             setTextColor(UiKit.COLOR_TEXT_SECONDARY)
             background = UiKit.cardBg(context, 14)
-            setPadding(UiKit.dp(context, 16), UiKit.dp(context, 16), UiKit.dp(context, 16), UiKit.dp(context, 16))
+            setPadding(UiKit.dp(context, 16), UiKit.dp(context, 14), UiKit.dp(context, 16), UiKit.dp(context, 14))
         }
     }
 

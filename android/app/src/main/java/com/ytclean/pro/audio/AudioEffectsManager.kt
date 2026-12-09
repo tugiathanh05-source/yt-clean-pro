@@ -5,8 +5,11 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 
 /**
- * Native Android AudioEffect controller attached to global output mix (session 0).
- * Includes dedicated Motorbike Wind-Noise Reduction & Vocal Podcast presets.
+ * Hi-Fi AudioEffect controller:
+ * - When Preset == OFF (default), ALL Android AudioEffect instances are strictly RELEASED
+ *   (never attached to session 0), keeping Android AudioFlinger on its pure untouched Hi-Fi path
+ *   with zero software resampling, zero DRC pumping, and zero distortion!
+ * - When a preset IS selected, applies clean audiophile-grade anti-clipping EQ curves.
  */
 class AudioEffectsManager {
 
@@ -15,14 +18,14 @@ class AudioEffectsManager {
     private var loudness: LoudnessEnhancer? = null
 
     enum class Preset(val id: Int, val label: String) {
-        OFF(0, "Mặc định (Tắt EQ)"),
-        BASS_BOOST(1, "Bass Mạnh"),
-        WIND_RIDER(2, "Đi Xe Máy (Chống Gió)"),
+        OFF(0, "Hi-Fi Gốc (Không méo tiếng — Khuyên dùng)"),
+        BASS_BOOST(1, "Bass Ấm (Hi-Fi)"),
+        WIND_RIDER(2, "Đi Xe Máy (Chống Tiếng Gió)"),
         VOCAL_PODCAST(3, "Podcast / Sách Nói Rõ Giọng"),
-        BALANCED(4, "Cân Bằng Sáng")
+        BALANCED(4, "Cân Bằng Trong Trẻo")
     }
 
-    fun initIfNeeded() {
+    private fun initIfNeeded() {
         if (equalizer != null) return
         try {
             equalizer = Equalizer(0, 0)
@@ -34,27 +37,26 @@ class AudioEffectsManager {
     }
 
     fun applyPreset(presetId: Int, extraLoudnessMb: Int = 0) {
+        // CRITICAL HI-FI FIX: Never hold AudioEffect objects on session 0 when OFF!
+        if (presetId == Preset.OFF.id && extraLoudnessMb <= 0) {
+            release()
+            return
+        }
+
         initIfNeeded()
         val eq = equalizer ?: return
         try {
-            if (presetId == Preset.OFF.id && extraLoudnessMb <= 0) {
-                eq.enabled = false
-                bassBoost?.enabled = false
-                loudness?.enabled = false
-                return
-            }
-
             eq.enabled = true
             val bands = eq.numberOfBands.toInt()
             val minLv = eq.bandLevelRange[0].toInt()
             val maxLv = eq.bandLevelRange[1].toInt()
 
-            // Normalized curves across up to 5 bands: [60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz]
+            // Gentle, audiophile anti-clipping curves (scaled to <= 45% of max range)
             val curve = when (presetId) {
-                Preset.BASS_BOOST.id -> floatArrayOf(0.8f, 0.5f, 0.0f, 0.15f, 0.25f)
-                Preset.WIND_RIDER.id -> floatArrayOf(-0.45f, 0.15f, 0.55f, 0.75f, 0.45f)
-                Preset.VOCAL_PODCAST.id -> floatArrayOf(-0.6f, -0.2f, 0.65f, 0.85f, 0.25f)
-                Preset.BALANCED.id -> floatArrayOf(0.25f, 0.1f, 0.1f, 0.25f, 0.3f)
+                Preset.BASS_BOOST.id -> floatArrayOf(0.35f, 0.22f, 0.0f, 0.08f, 0.12f)
+                Preset.WIND_RIDER.id -> floatArrayOf(-0.25f, 0.10f, 0.30f, 0.42f, 0.25f)
+                Preset.VOCAL_PODCAST.id -> floatArrayOf(-0.35f, -0.10f, 0.38f, 0.48f, 0.15f)
+                Preset.BALANCED.id -> floatArrayOf(0.15f, 0.06f, 0.05f, 0.14f, 0.18f)
                 else -> floatArrayOf(0f, 0f, 0f, 0f, 0f)
             }
 
@@ -70,8 +72,8 @@ class AudioEffectsManager {
 
             bassBoost?.let { bb ->
                 val strength: Short = when (presetId) {
-                    Preset.BASS_BOOST.id -> 700
-                    Preset.BALANCED.id -> 250
+                    Preset.BASS_BOOST.id -> 380
+                    Preset.BALANCED.id -> 150
                     else -> 0
                 }
                 bb.enabled = strength > 0
@@ -80,11 +82,11 @@ class AudioEffectsManager {
 
             loudness?.let { ld ->
                 val presetBoost = when (presetId) {
-                    Preset.WIND_RIDER.id -> 450
-                    Preset.VOCAL_PODCAST.id -> 350
+                    Preset.WIND_RIDER.id -> 260
+                    Preset.VOCAL_PODCAST.id -> 200
                     else -> 0
                 }
-                val totalGain = (presetBoost + extraLoudnessMb).coerceIn(0, 1000)
+                val totalGain = (presetBoost + extraLoudnessMb).coerceIn(0, 400)
                 ld.enabled = totalGain > 0
                 if (totalGain > 0) ld.setTargetGain(totalGain)
             }
@@ -93,6 +95,9 @@ class AudioEffectsManager {
     }
 
     fun release() {
+        try { equalizer?.enabled = false } catch (_: Throwable) {}
+        try { bassBoost?.enabled = false } catch (_: Throwable) {}
+        try { loudness?.enabled = false } catch (_: Throwable) {}
         try { equalizer?.release() } catch (_: Throwable) {}
         try { bassBoost?.release() } catch (_: Throwable) {}
         try { loudness?.release() } catch (_: Throwable) {}

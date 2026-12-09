@@ -10,6 +10,7 @@ import android.widget.TextView
 import com.ytclean.pro.R
 
 data class QuickChipState(
+    val qualityLabel: String,
     val speedLabel: String,
     val audioOnly: Boolean,
     val monoMix: Boolean,
@@ -18,17 +19,19 @@ data class QuickChipState(
 )
 
 /**
- * 44dp Horizontal 1-Tap Quick Action Chip Ribbon directly below Top Bar.
- * Uses crisp 18dp SVG vector icons + active Play Green highlight.
+ * 44dp Horizontal 1-Tap Quick Action Chip Ribbon (Full YouTube + Pure Tuber controls):
+ * HD Quality · Captions CC · Popup PiP · Audio-Only · Speed · A-B Loop · EQ Hi-Fi · Mono 1-Ear · Bookmark · +Queue · Snapshot · Pocket Lock
  */
 class QuickActionBar(
     context: Context,
-    private val onSpeed: () -> Unit,
-    private val onABLoop: () -> Unit,
+    private val onQuality: () -> Unit,
+    private val onCaptions: () -> Unit,
+    private val onPip: () -> Unit,
     private val onAudioOnly: () -> Unit,
     private val onEq: () -> Unit,
+    private val onSpeed: () -> Unit,
+    private val onABLoop: () -> Unit,
     private val onMono: () -> Unit,
-    private val onPip: () -> Unit,
     private val onBookmark: () -> Unit,
     private val onQueue: () -> Unit,
     private val onSnapshot: () -> Unit,
@@ -42,6 +45,7 @@ class QuickActionBar(
     )
 
     private val row: LinearLayout
+    private val qualityChip: ChipHolder
     private val speedChip: ChipHolder
     private val audioChip: ChipHolder
     private val eqChip: ChipHolder
@@ -57,12 +61,14 @@ class QuickActionBar(
             gravity = Gravity.CENTER_VERTICAL
         }
 
+        qualityChip = addChip(R.drawable.ic_bolt, "720p HD", "Quick Quality", onQuality)
+        addChip(R.drawable.ic_pip, "Popup PiP", "Quick PiP", onPip)
+        audioChip = addChip(R.drawable.ic_headphones, "Chỉ Audio", "Quick Audio Only", onAudioOnly)
+        eqChip = addChip(R.drawable.ic_equalizer, "Hi-Fi", "Quick Equalizer", onEq)
+        addChip(R.drawable.ic_lyrics, "Phụ đề CC", "Quick Captions", onCaptions)
         speedChip = addChip(R.drawable.ic_speed, "1.0x", "Quick Speed", onSpeed)
         addChip(R.drawable.ic_repeat, "Lặp A-B", "Quick AB Loop", onABLoop)
-        audioChip = addChip(R.drawable.ic_headphones, "Chỉ Audio", "Quick Audio Only", onAudioOnly)
-        eqChip = addChip(R.drawable.ic_equalizer, "EQ", "Quick Equalizer", onEq)
         monoChip = addChip(R.drawable.ic_ear, "Mono 1 Tai", "Quick Mono Mix", onMono)
-        addChip(R.drawable.ic_pip, "PiP", "Quick PiP", onPip)
         addChip(R.drawable.ic_bookmark, "Lưu mốc", "Quick Bookmark", onBookmark)
         addChip(R.drawable.ic_queue, "+ Hàng chờ", "Quick Add Queue", onQueue)
         addChip(R.drawable.ic_camera, "Chụp ảnh", "Quick Snapshot", onSnapshot)
@@ -99,6 +105,7 @@ class QuickActionBar(
     }
 
     fun updateState(st: QuickChipState) {
+        qualityChip.label.text = st.qualityLabel
         speedChip.label.text = st.speedLabel
         styleChip(audioChip, st.audioOnly)
         styleChip(monoChip, st.monoMix)

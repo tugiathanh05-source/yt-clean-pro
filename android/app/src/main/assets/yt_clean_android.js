@@ -179,7 +179,9 @@
     audioOnly: false,
     monoMix: false,
     playbackRate: 1.0,
+    preferredQuality: "hd720",
     volumeScale: 1.0,
+    lastQualityVid: "",
     loopA: null,
     loopB: null,
     blockedKeywords: [],
@@ -509,6 +511,7 @@
 
     if (vid && vid !== state.lastVideoId) {
       state.lastVideoId = vid;
+      state.lastQualityVid = "";
       state.segments = [];
       state.loopA = null;
       state.loopB = null;
@@ -516,6 +519,20 @@
         const b = bridge();
         if (b && typeof b.onVideoChanged === "function") {
           b.onVideoChanged(vid, window.location.href);
+        }
+      } catch (_) {}
+    }
+
+    // Enforce preferred HD / Hi-Fi Opus audio quality once per video
+    if (vid && state.lastQualityVid !== vid && state.preferredQuality && state.preferredQuality !== "auto") {
+      try {
+        const mp = document.getElementById("movie_player");
+        if (mp && typeof mp.setPlaybackQualityRange === "function") {
+          mp.setPlaybackQualityRange(state.preferredQuality, state.preferredQuality);
+          if (typeof mp.setPlaybackQuality === "function") {
+            mp.setPlaybackQuality(state.preferredQuality);
+          }
+          state.lastQualityVid = vid;
         }
       } catch (_) {}
     }
@@ -641,6 +658,36 @@
       state.playbackRate = Math.max(0.25, Math.min(3.0, Number(rate) || 1.0));
       const v = getActiveVideo();
       if (v) v.playbackRate = state.playbackRate;
+    },
+    setQuality(q) {
+      state.preferredQuality = String(q || "hd720");
+      state.lastQualityVid = "";
+      try {
+        const mp = document.getElementById("movie_player");
+        if (mp && state.preferredQuality !== "auto") {
+          if (typeof mp.setPlaybackQualityRange === "function") {
+            mp.setPlaybackQualityRange(state.preferredQuality, state.preferredQuality);
+          }
+          if (typeof mp.setPlaybackQuality === "function") {
+            mp.setPlaybackQuality(state.preferredQuality);
+          }
+        }
+      } catch (_) {}
+    },
+    toggleCaptions() {
+      try {
+        const mp = document.getElementById("movie_player");
+        if (mp && typeof mp.toggleSubtitles === "function") {
+          mp.toggleSubtitles();
+          return true;
+        }
+        const ccBtn = document.querySelector(".ytp-subtitles-button, button[aria-label*='Captions'], button[aria-label*='Phụ đề']");
+        if (ccBtn) {
+          ccBtn.click();
+          return true;
+        }
+      } catch (_) {}
+      return false;
     },
     setVolumeScale(scale) {
       state.volumeScale = Math.max(0, Math.min(1, Number(scale)));

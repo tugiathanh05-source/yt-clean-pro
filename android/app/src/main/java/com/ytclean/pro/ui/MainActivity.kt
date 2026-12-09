@@ -331,11 +331,15 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 56)
         ))
 
-        // 2. 44dp Quick Action Chip Bar
+        // 2. 44dp Quick Action Chip Bar (Full YouTube + Pure Tuber controls)
         quickBar = QuickActionBar(
             context = this,
-            onSpeed = { showSpeedDialog() },
-            onABLoop = { showABLoopDialog() },
+            onQuality = { showQualityDialog() },
+            onCaptions = {
+                evalJs("window.__YTCleanPro && window.__YTCleanPro.toggleCaptions()")
+                toast("Đã bật/tắt Phụ đề (CC)")
+            },
+            onPip = { PipController.enterPip(this, isCurrentlyPlaying) },
             onAudioOnly = {
                 prefs.audioOnlyMode = !prefs.audioOnlyMode
                 syncAllPreferencesToEngine()
@@ -343,13 +347,14 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 toast(if (prefs.audioOnlyMode) "Đã bật Chỉ nghe Audio (Tiết kiệm 70% 4G)" else "Đã bật lại Video")
             },
             onEq = { showEqDialog() },
+            onSpeed = { showSpeedDialog() },
+            onABLoop = { showABLoopDialog() },
             onMono = {
                 prefs.monoMixEnabled = !prefs.monoMixEnabled
                 syncAllPreferencesToEngine()
                 refreshQuickChips()
                 toast(if (prefs.monoMixEnabled) "Đã bật Nghe 1 Tai An Toàn (Mono L+R)" else "Đã chuyển về Stereo")
             },
-            onPip = { PipController.enterPip(this, isCurrentlyPlaying) },
             onBookmark = { saveCurrentBookmark() },
             onQueue = { addCurrentToQueue() },
             onSnapshot = { captureCleanFrame() },
@@ -416,6 +421,9 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
 
         libraryTab = LibraryTabView(
             context = this,
+            onOpenYouTubeFeed = { feedUrl ->
+                switchTab(AppTab.HOME, reloadUrl = feedUrl)
+            },
             onOpenBookmark = { b ->
                 val sep = if (b.url.contains("?")) "&" else "?"
                 val target = "${b.url}${sep}t=${b.timestampSec}s"
@@ -635,10 +643,18 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             AudioEffectsManager.Preset.VOCAL_PODCAST.id -> "EQ Giọng"
             AudioEffectsManager.Preset.BASS_BOOST.id -> "EQ Bass"
             AudioEffectsManager.Preset.BALANCED.id -> "EQ Sáng"
-            else -> "EQ"
+            else -> "Hi-Fi"
+        }
+        val qShort = when (prefs.preferredQuality) {
+            "hd1080" -> "1080p HD"
+            "hd720" -> "720p HD"
+            "large" -> "480p"
+            "medium" -> "360p"
+            else -> "Tự động"
         }
         quickBar.updateState(
             QuickChipState(
+                qualityLabel = qShort,
                 speedLabel = "${prefs.playbackRate}x",
                 audioOnly = prefs.audioOnlyMode,
                 monoMix = prefs.monoMixEnabled,
@@ -1277,6 +1293,28 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 refreshQuickChips()
                 if (activeTab == AppTab.SETTINGS) refreshSettingsTab()
                 toast("Đã chọn EQ: ${presets[idx].label}")
+                d.dismiss()
+            }
+            .show()
+    }
+
+    private fun showQualityDialog() {
+        val labels = arrayOf(
+            "1080p Full HD (Âm thanh Opus Hi-Fi cao nhất)",
+            "720p HD (Âm thanh Opus Hi-Fi — Khuyên dùng)",
+            "480p (Tiết kiệm 4G)",
+            "360p (Mạng yếu)",
+            "Tự động theo mạng"
+        )
+        val codes = arrayOf("hd1080", "hd720", "large", "medium", "auto")
+        val curIdx = codes.indexOf(prefs.preferredQuality).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Chất lượng Video & Âm thanh Hi-Fi")
+            .setSingleChoiceItems(labels, curIdx) { d, idx ->
+                prefs.preferredQuality = codes[idx]
+                evalJs("window.__YTCleanPro && window.__YTCleanPro.setQuality('${codes[idx]}')")
+                refreshQuickChips()
+                toast("Đã chọn chất lượng: ${labels[idx].substringBefore(" (")}")
                 d.dismiss()
             }
             .show()
