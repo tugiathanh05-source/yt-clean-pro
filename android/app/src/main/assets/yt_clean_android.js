@@ -190,6 +190,11 @@
     lastPlaying: false,
     lastTitle: "",
     lastChannel: "",
+    userPaused: false,
+    lastUserTapMs: 0,
+    adMutedByUs: false,
+    autoResumeTimes: [],
+    guardedVideos: typeof WeakSet !== "undefined" ? new WeakSet() : null,
     audioCtx: null,
     mediaSource: null,
     monoGain: null,
@@ -226,11 +231,18 @@
     });
     const origAddDoc = document.addEventListener.bind(document);
     document.addEventListener = function (type, listener, options) {
-      if (state.backgroundPlay && (type === "visibilitychange" || type === "webkitvisibilitychange")) {
+      if (state.backgroundPlay && (type === "visibilitychange" || type === "webkitvisibilitychange" || type === "freeze")) {
         return;
       }
       return origAddDoc(type, listener, options);
     };
+    // Track genuine user taps inside player so intentional pause is respected while involuntary pauses auto-resume
+    origAddDoc("pointerdown", function (ev) {
+      const t = ev && ev.target;
+      if (t && t.closest && (t.closest(".html5-video-player") || t.closest("video") || t.closest("ytmusic-player-bar") || t.closest("ytm-shorts-player"))) {
+        state.lastUserTapMs = Date.now();
+      }
+    }, true);
     const origAddWin = window.addEventListener.bind(window);
     window.addEventListener = function (type, listener, options) {
       if (state.backgroundPlay && (type === "pagehide" || type === "blur")) {
@@ -413,6 +425,13 @@
       padding-top: 0 !important;
       padding-bottom: 0 !important;
     }
+    ytm-shorts-player,
+    #shorts-container,
+    .reel-video-in-sequence,
+    .reel-video-in-sequence-new,
+    ytm-reel-video-renderer {
+      touch-action: pan-y !important;
+    }
   `;
 
   function applyClassesAndStyle() {
@@ -462,8 +481,64 @@
     } catch (_) {}
   }
 
+  function isShortsPage() {
+    return /\/shorts\//i.test(window.location.pathname || "");
+  }
+
   function getActiveVideo() {
-    return document.querySelector("video.html5-main-video") || document.querySelector("video");
+    const all = document.querySelectorAll("video");
+    if (!all || all.length === 0) return null;
+    if (all.length === 1) return all[0];
+
+    const vh = window.innerHeight || 800;
+    const centerY = vh * 0.5;
+    let best = null;
+    let bestScore = -1e9;
+    for (let i = 0; i < all.length; i++) {
+      const v = all[i];
+      const rect = v.getBoundingClientRect();
+      if (rect.width < 20 || rect.height < 20) continue;
+      const inView = rect.bottom > 0 && rect.top < vh;
+      const dist = Math.abs((rect.top + rect.bottom) * 0.5 - centerY);
+      const score = (inView ? 10000 : 0) + (!v.paused && v.readyState > 0 ? 5000 : 0) - dist;
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return best || document.querySelector("video.html5-main-video") || all[0];
+  }
+
+  function installAntiPauseGuard(video) {
+    if (!video || !state.guardedVideos || state.guardedVideos.has(video)) return;
+    state.guardedVideos.add(video);
+
+    video.addEventListener("playing", function () {
+      state.userPaused = false;
+    });
+
+    video.addEventListener("pause", function () {
+      const now = Date.now();
+      // If user tapped inside player within 900ms, respect intentional user pause
+      if (now - state.lastUserTapMs < 900) {
+        state.userPaused = true;
+        return;
+      }
+      // On Shorts, swiping away pauses the old off-screen reel — do not resume off-screen reels
+      if (isShortsPage()) return;
+      if (!state.backgroundPlay || state.userPaused || video.ended || video.readyState < 2) return;
+
+      // Bounded auto-resume watchdog (max 3 involuntary-pause recoveries per 6 seconds)
+      state.autoResumeTimes = state.autoResumeTimes.filter((t) => now - t < 6000);
+      if (state.autoResumeTimes.length >= 3) return;
+      state.autoResumeTimes.push(now);
+
+      window.setTimeout(function () {
+        if (!state.userPaused && video.paused && !video.ended && getActiveVideo() === video) {
+          video.play().catch(() => {});
+        }
+      }, 260);
+    });
   }
 
   function readMetadata() {
@@ -523,21 +598,32 @@
       } catch (_) {}
     }
 
-    // Enforce preferred HD / Hi-Fi Opus audio quality once per video
-    if (vid && state.lastQualityVid !== vid && state.preferredQuality && state.preferredQuality !== "auto") {
+    // Enforce preferred HD / Hi-Fi Opus audio quality once per regular video (skip Shorts to keep reel swipe instant)
+    if (
+      vid &&
+      !isShortsPage() &&
+      video &&
+      video.readyState >= 2 &&
+      state.lastQualityVid !== vid &&
+      state.preferredQuality &&
+      state.preferredQuality !== "auto"
+    ) {
       try {
         const mp = document.getElementById("movie_player");
         if (mp && typeof mp.setPlaybackQualityRange === "function") {
+          const wasPlaying = !video.paused;
           mp.setPlaybackQualityRange(state.preferredQuality, state.preferredQuality);
           if (typeof mp.setPlaybackQuality === "function") {
             mp.setPlaybackQuality(state.preferredQuality);
           }
           state.lastQualityVid = vid;
+          if (wasPlaying && video.paused) video.play().catch(() => {});
         }
       } catch (_) {}
     }
 
     if (video) {
+      installAntiPauseGuard(video);
       // Layer-3 SSAI ad skipper fallback (require actual ad overlay/skip marker so real videos are never skipped)
       const player = document.querySelector(".html5-video-player");
       const hasAdOverlay = !!document.querySelector(
@@ -550,9 +636,14 @@
           video.currentTime = video.duration;
         }
         video.muted = true;
+        state.adMutedByUs = true;
         notifyBlocked(1);
       } else {
-        if (video.muted && state.volumeScale > 0.01) video.muted = false;
+        // Only unmute if WE muted during an ad skip (never force-unmute autoplay video without gesture or Chromium pauses it!)
+        if (state.adMutedByUs && video.muted && state.volumeScale > 0.01) {
+          video.muted = false;
+          state.adMutedByUs = false;
+        }
         if (Math.abs(video.playbackRate - state.playbackRate) > 0.01) {
           video.playbackRate = state.playbackRate;
         }
@@ -712,10 +803,12 @@
       state.loopB = null;
     },
     play() {
+      state.userPaused = false;
       const v = getActiveVideo();
       if (v) v.play().catch(() => {});
     },
     pause() {
+      state.userPaused = true;
       const v = getActiveVideo();
       if (v) v.pause();
     },
@@ -723,9 +816,11 @@
       const v = getActiveVideo();
       if (!v) return false;
       if (v.paused) {
+        state.userPaused = false;
         v.play().catch(() => {});
         return true;
       } else {
+        state.userPaused = true;
         v.pause();
         return false;
       }

@@ -325,7 +325,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 toast(if (prefs.adBlockEnabled) "Đã bật Chặn Quảng Cáo 3 lớp" else "Đã tạm tắt Chặn Quảng Cáo")
             },
             onTimerClick = { showSleepTimerDialog() },
-            onAccountClick = { onGoogleLogin() }
+            onAccountClick = { handleAccountButtonClick() }
         )
         shellColumn.addView(topBar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 56)
@@ -334,6 +334,10 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         // 2. 44dp Quick Action Chip Bar (Full YouTube + Pure Tuber controls)
         quickBar = QuickActionBar(
             context = this,
+            onShorts = {
+                switchTab(AppTab.HOME, reloadUrl = "https://m.youtube.com/shorts")
+                toast("Đang mở Shorts / Reels — Vuốt lên/xuống để chuyển video")
+            },
             onQuality = { showQualityDialog() },
             onCaptions = {
                 evalJs("window.__YTCleanPro && window.__YTCleanPro.toggleCaptions()")
@@ -909,8 +913,41 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     }
 
     private fun isGoogleSignedIn(): Boolean {
-        val cookies = CookieManager.getInstance().getCookie("https://www.youtube.com") ?: ""
-        return cookies.contains("SAPISID=") || cookies.contains("SID=")
+        val mYt = CookieManager.getInstance().getCookie("https://m.youtube.com") ?: ""
+        val wYt = CookieManager.getInstance().getCookie("https://www.youtube.com") ?: ""
+        return mYt.contains("SAPISID=") || mYt.contains("__Secure-3PAPISID=") ||
+            wYt.contains("SAPISID=") || wYt.contains("__Secure-3PAPISID=")
+    }
+
+    private fun handleAccountButtonClick() {
+        topBar.clearSearchFocus()
+        if (!isGoogleSignedIn()) {
+            onGoogleLogin()
+            return
+        }
+        val items = arrayOf(
+            "Trang cá nhân / Kênh YouTube",
+            "Chuyển tài khoản / Đăng nhập lại",
+            "Xóa phiên cũ & Đăng nhập mới (Sửa lỗi đăng nhập)",
+            "Đăng xuất tài khoản Google"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Tài khoản Google (Đã đăng nhập)")
+            .setItems(items) { _, idx ->
+                when (idx) {
+                    0 -> switchTab(AppTab.HOME, reloadUrl = "https://m.youtube.com/feed/library")
+                    1 -> onGoogleLogin()
+                    2 -> {
+                        val i = Intent(this, GoogleLoginActivity::class.java).apply {
+                            putExtra(GoogleLoginActivity.EXTRA_CLEAR_COOKIES_FIRST, true)
+                        }
+                        googleLoginLauncher.launch(i)
+                    }
+                    3 -> onGoogleLogout()
+                }
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
     }
 
     // --- SettingsActions Implementation ---
@@ -1392,7 +1429,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 } else {
                     AlertDialog.Builder(this)
                         .setTitle("Phiên bản mới nhất: ${rel.tagName}")
-                        .setMessage("Phiên bản hiện tại: v2.0.0-android\nBạn có muốn mở trang tải bản cập nhật?")
+                        .setMessage("Phiên bản hiện tại: v3.2.0-android\nBạn có muốn mở trang tải bản cập nhật?")
                         .setPositiveButton("Mở GitHub Release") { _, _ ->
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rel.apkDownloadUrl ?: rel.htmlUrl)))
                         }

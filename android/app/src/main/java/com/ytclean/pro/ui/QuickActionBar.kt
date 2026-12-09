@@ -24,6 +24,7 @@ data class QuickChipState(
  */
 class QuickActionBar(
     context: Context,
+    private val onShorts: () -> Unit,
     private val onQuality: () -> Unit,
     private val onCaptions: () -> Unit,
     private val onPip: () -> Unit,
@@ -61,6 +62,7 @@ class QuickActionBar(
             gravity = Gravity.CENTER_VERTICAL
         }
 
+        addChip(R.drawable.ic_play, "Shorts / Reels", "Quick Shorts Reels", onShorts)
         qualityChip = addChip(R.drawable.ic_bolt, "720p HD", "Quick Quality", onQuality)
         addChip(R.drawable.ic_pip, "Popup PiP", "Quick PiP", onPip)
         audioChip = addChip(R.drawable.ic_headphones, "Chỉ Audio", "Quick Audio Only", onAudioOnly)

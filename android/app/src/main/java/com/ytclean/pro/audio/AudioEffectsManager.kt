@@ -16,6 +16,8 @@ class AudioEffectsManager {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var loudness: LoudnessEnhancer? = null
+    private var lastAppliedPreset: Int = -1
+    private var lastAppliedLoudness: Int = -1
 
     enum class Preset(val id: Int, val label: String) {
         OFF(0, "Hi-Fi Gốc (Không méo tiếng — Khuyên dùng)"),
@@ -37,6 +39,9 @@ class AudioEffectsManager {
     }
 
     fun applyPreset(presetId: Int, extraLoudnessMb: Int = 0) {
+        if (presetId == lastAppliedPreset && extraLoudnessMb == lastAppliedLoudness) return
+        lastAppliedPreset = presetId
+        lastAppliedLoudness = extraLoudnessMb
         // CRITICAL HI-FI FIX: Never hold AudioEffect objects on session 0 when OFF!
         if (presetId == Preset.OFF.id && extraLoudnessMb <= 0) {
             release()
@@ -104,5 +109,7 @@ class AudioEffectsManager {
         equalizer = null
         bassBoost = null
         loudness = null
+        lastAppliedPreset = -1
+        lastAppliedLoudness = -1
     }
 }

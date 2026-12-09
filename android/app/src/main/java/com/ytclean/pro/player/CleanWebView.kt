@@ -1,16 +1,15 @@
 package com.ytclean.pro.player
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.util.AttributeSet
-import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebView
 
 /**
  * Custom WebView that:
- * 1. Prevents Chromium from pausing HTML5 <video>/<audio> when screen turns off.
- * 2. Guarantees immediate IME/keyboard focus transfer when tapping inputs (e.g. Google Email login).
+ * 1. Prevents Chromium from pausing HTML5 <video>/<audio> when screen turns off or app goes to background.
+ * 2. Preserves native Chromium touch-slop, vertical fling, and drag gestures for YouTube Shorts/Reels
+ *    and video scrubbing without intercepting ACTION_DOWN.
  */
 class CleanWebView @JvmOverloads constructor(
     context: Context,
@@ -24,15 +23,10 @@ class CleanWebView @JvmOverloads constructor(
     init {
         isFocusable = true
         isFocusableInTouchMode = true
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent?): Boolean {
-        if (event?.action == MotionEvent.ACTION_DOWN && !hasFocus()) {
-            requestFocus()
-            requestFocusFromTouch()
-        }
-        return super.onTouchEvent(event)
+        isVerticalScrollBarEnabled = true
+        isHorizontalScrollBarEnabled = false
+        isNestedScrollingEnabled = true
+        overScrollMode = View.OVER_SCROLL_NEVER
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
