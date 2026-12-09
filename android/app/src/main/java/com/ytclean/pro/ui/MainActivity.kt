@@ -90,6 +90,8 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     private lateinit var musicMoodBar: MusicMoodBar
     private lateinit var contentStack: FrameLayout
     private lateinit var webView: CleanWebView
+    private var browseWebView: CleanWebView? = null
+    private var isBrowsingWithMiniPlayer = false
     private lateinit var riderTab: RiderTabView
     private lateinit var libraryTab: LibraryTabView
     private lateinit var settingsTab: SettingsTabView
@@ -334,7 +336,15 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         // 2. 44dp Quick Action Chip Bar (Full YouTube + Pure Tuber controls)
         quickBar = QuickActionBar(
             context = this,
+            onMinimizeBrowse = {
+                if (isBrowsingWithMiniPlayer) {
+                    exitBrowseToActiveVideo()
+                } else {
+                    minimizeVideoToBrowseHome()
+                }
+            },
             onShorts = {
+                exitBrowseToActiveVideo()
                 switchTab(AppTab.HOME, reloadUrl = "https://m.youtube.com/shorts")
                 toast("Đang mở Shorts / Reels — Vuốt lên/xuống để chuyển video")
             },
@@ -466,10 +476,16 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
-        // 4. Persistent Native Mini-Player (58dp) — tap opens Full-Screen Native YT Music Player!
+        // 4. Persistent Native Mini-Player (58dp) — restores minimized video or opens Full-Screen Native YT Music Player!
         miniPlayer = NativeMiniPlayer(
             context = this,
-            onExpandVideo = { openFullMusicPlayer() },
+            onExpandVideo = {
+                if (isBrowsingWithMiniPlayer) {
+                    exitBrowseToActiveVideo()
+                } else {
+                    openFullMusicPlayer()
+                }
+            },
             onPrev = { onMediaPrev() },
             onPlayPause = { evalJs("window.__YTCleanPro && window.__YTCleanPro.togglePlayPause()") },
             onNext = { onMediaNext() }
@@ -582,12 +598,16 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         // CRITICAL: Keep webView ALWAYS View.VISIBLE underneath opaque native tabs
         // so switching to Rider / Library / Settings NEVER pauses WebView audio/video!
         webView.visibility = View.VISIBLE
+        if (tab != AppTab.HOME || reloadUrl != null) {
+            isBrowsingWithMiniPlayer = false
+            browseWebView?.visibility = View.GONE
+        }
         quickBar.visibility = if (tab == AppTab.HOME && !AdBlockUrlFilter.isGoogleAuthUrl(webView.url)) View.VISIBLE else View.GONE
         musicMoodBar.visibility = if (tab == AppTab.MUSIC && !AdBlockUrlFilter.isGoogleAuthUrl(webView.url)) View.VISIBLE else View.GONE
         riderTab.visibility = if (tab == AppTab.RIDER) View.VISIBLE else View.GONE
         libraryTab.visibility = if (tab == AppTab.LIBRARY) View.VISIBLE else View.GONE
         settingsTab.visibility = if (tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
-        miniPlayer.visibility = if (tab == AppTab.LIBRARY || tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
+        miniPlayer.visibility = if (tab == AppTab.LIBRARY || tab == AppTab.SETTINGS || isBrowsingWithMiniPlayer) View.VISIBLE else View.GONE
 
         if (tab == AppTab.RIDER) riderTab.bringToFront()
         if (tab == AppTab.LIBRARY) libraryTab.bringToFront()
@@ -1452,6 +1472,110 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         nightDimmerView.bringToFront()
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun ensureBrowseWebView(): CleanWebView {
+        browseWebView?.let { return it }
+        val bwv = CleanWebView(this).apply {
+            keepPlayingInBackground = false
+            setBackgroundColor(UiKit.COLOR_BG_AMOLED)
+            visibility = View.GONE
+        }
+        val ws = bwv.settings
+        ws.javaScriptEnabled = true
+        ws.domStorageEnabled = true
+        ws.useWideViewPort = true
+        ws.loadWithOverviewMode = true
+        ws.cacheMode = WebSettings.LOAD_DEFAULT
+        ws.userAgentString = GoogleLoginActivity.buildExactSystemChromeUa(this)
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(bwv, true)
+
+        bwv.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val u = request?.url?.toString()
+                if (AdBlockUrlFilter.isGoogleAuthUrl(u)) return null
+                if (AdBlockUrlFilter.shouldBlock(u, prefs.adBlockEnabled)) {
+                    onAdBlocked(1)
+                    return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                try {
+                    bwv.evaluateJavascript(JsEngineInjector.loadEngineScript(this@MainActivity), null)
+                    bwv.evaluateJavascript("window.__YTCleanPro && window.__YTCleanPro.setConfig(${prefs.toJsConfigJson()})", null)
+                } catch (_: Throwable) {}
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                val u = url ?: return
+                val lower = u.lowercase()
+                if (isBrowsingWithMiniPlayer && (lower.contains("/watch") || lower.contains("/shorts/"))) {
+                    mainHandler.post {
+                        view?.stopLoading()
+                        if (view?.canGoBack() == true) view.goBack()
+                        exitBrowseToActiveVideo()
+                        switchTab(AppTab.HOME, reloadUrl = u)
+                    }
+                }
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val urlStr = uri.toString()
+                val lower = urlStr.lowercase()
+                // When user taps ANY video/short while browsing main screen, switch main player to it cleanly!
+                if (lower.contains("/watch") || lower.contains("/shorts/") || lower.contains("youtu.be/")) {
+                    mainHandler.post {
+                        exitBrowseToActiveVideo()
+                        switchTab(AppTab.HOME, reloadUrl = urlStr)
+                    }
+                    return true
+                }
+                val host = (uri.host ?: "").lowercase()
+                if (host.startsWith("accounts.google.") || (host.endsWith("youtube.com") && (uri.path ?: "").lowercase().startsWith("/signin"))) {
+                    mainHandler.post { onGoogleLogin() }
+                    return true
+                }
+                return !AdBlockUrlFilter.isInternalGoogleOrYouTubeHost(host)
+            }
+        }
+        contentStack.addView(bwv, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        browseWebView = bwv
+        return bwv
+    }
+
+    private fun minimizeVideoToBrowseHome() {
+        val bwv = ensureBrowseWebView()
+        isBrowsingWithMiniPlayer = true
+        webView.visibility = View.VISIBLE
+        bwv.visibility = View.VISIBLE
+        bwv.bringToFront()
+        miniPlayer.visibility = View.VISIBLE
+        if (bwv.url.isNullOrBlank()) {
+            bwv.loadUrl("https://m.youtube.com/")
+        }
+        toast("Đã thu nhỏ video — Lướt trang chủ chọn video khác (chạm thanh dưới để quay lại)")
+    }
+
+    private fun exitBrowseToActiveVideo() {
+        if (!isBrowsingWithMiniPlayer) return
+        isBrowsingWithMiniPlayer = false
+        browseWebView?.visibility = View.GONE
+        webView.bringToFront()
+        if (activeTab == AppTab.HOME || activeTab == AppTab.MUSIC) {
+            miniPlayer.visibility = View.GONE
+        }
+    }
+
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -1461,6 +1585,15 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 }
                 if (fullMusicPlayer.visibility == View.VISIBLE) {
                     fullMusicPlayer.visibility = View.GONE
+                    return
+                }
+                if (isBrowsingWithMiniPlayer) {
+                    val bwv = browseWebView
+                    if (bwv != null && bwv.canGoBack()) {
+                        bwv.goBack()
+                    } else {
+                        exitBrowseToActiveVideo()
+                    }
                     return
                 }
                 if (activeTab != AppTab.HOME && activeTab != AppTab.MUSIC) {
@@ -1559,6 +1692,11 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         voiceAnnouncer.release()
         audioEffects.release()
         audioFocus.abandonFocus()
+        try {
+            browseWebView?.stopLoading()
+            browseWebView?.destroy()
+        } catch (_: Throwable) {}
+        browseWebView = null
         fullMusicPlayer.shutdown()
         bgExecutor.shutdownNow()
         super.onDestroy()
