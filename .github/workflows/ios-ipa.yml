@@ -10,13 +10,15 @@ on:
 
 jobs:
   build-ios-ipa:
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Xcode & XcodeGen
         run: |
+          ls -d /Applications/Xcode*.app || true
           brew install xcodegen
           xcodebuild -version
 
@@ -29,21 +31,18 @@ jobs:
         run: |
           node tests/ios_js_engine.test.js
           plutil -lint Info.plist
-          xcrun simctl list devices available
-          DEST_ID=$(xcrun simctl list devices available iPhone | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | head -n 1)
-          echo "Booting Simulator UDID=$DEST_ID"
-          xcrun simctl boot "$DEST_ID" || true
-          xcrun simctl bootstatus "$DEST_ID" -b
-          xcodebuild build-for-testing \
-            -project YTCleanPro.xcodeproj \
-            -scheme YTCleanPro \
-            -destination "platform=iOS Simulator,id=$DEST_ID" \
-            -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGN_IDENTITY="-"
-          ls -la build/dd/Build/Products/Debug-iphonesimulator/YTCleanPro.app
-          plutil -p build/dd/Build/Products/Debug-iphonesimulator/YTCleanPro.app/Info.plist
-          xcodebuild test-without-building \
+          DEST_ID=$(python3 -c '
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          for rt, devs in sorted(data["devices"].items(), reverse=True):
+              if "iOS" not in rt: continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      print(d["udid"])
+                      raise SystemExit(0)
+          ')
+          echo "Using iOS Simulator UDID=$DEST_ID"
+          xcodebuild test \
             -project YTCleanPro.xcodeproj \
             -scheme YTCleanPro \
             -destination "platform=iOS Simulator,id=$DEST_ID" \

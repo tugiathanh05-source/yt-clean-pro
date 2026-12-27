@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: com.ytclean
   deploymentTarget:
     iOS: "16.0"
-  xcodeVersion: "16.0"
+  xcodeVersion: "16.4"
   createIntermediateGroups: true
 settings:
   base:
@@ -46,3 +46,17 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.ytclean.pro.ios.tests
         GENERATE_INFOPLIST_FILE: "YES"
         DEVELOPMENT_TEAM: ""
+schemes:
+  YTCleanPro:
+    build:
+      targets:
+        YTCleanPro: all
+        YTCleanProTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - YTCleanProTests
+    archive:
+      config: Release
