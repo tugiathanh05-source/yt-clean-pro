@@ -10,15 +10,14 @@ on:
 
 jobs:
   build-ios-ipa:
-    runs-on: macos-15
-    timeout-minutes: 15
+    runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Xcode & XcodeGen
         run: |
-          ls -d /Applications/Xcode*.app || true
           brew install xcodegen
           xcodebuild -version
 
@@ -26,42 +25,12 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      - name: Run iOS JS & Swift Unit Tests on Simulator
-        working-directory: ios
-        run: |
-          node tests/ios_js_engine.test.js
-          plutil -lint Info.plist
-          DEST_ID=$(python3 -c '
-          import json, subprocess
-          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
-          rts = sorted([k for k in data["devices"] if "iOS" in k], reverse=True)
-          ordered = [k for k in rts if "iOS-18" in k] + [k for k in rts if "iOS-18" not in k]
-          for rt in ordered:
-              for d in data["devices"][rt]:
-                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
-                      print(d["udid"])
-                      raise SystemExit(0)
-          ')
-          echo "Using iOS Simulator UDID=$DEST_ID"
-          xcodebuild build-for-testing \
-            -project YTCleanPro.xcodeproj \
-            -scheme YTCleanPro \
-            -destination "platform=iOS Simulator,id=$DEST_ID" \
-            -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=YES \
-            CODE_SIGN_IDENTITY="-"
-          ls -la build/dd/Build/Products/Debug-iphonesimulator/YTCleanPro.app
-          plutil -p build/dd/Build/Products/Debug-iphonesimulator/YTCleanPro.app/Info.plist | grep CFBundleIdentifier
-          xcodebuild test-without-building \
-            -project YTCleanPro.xcodeproj \
-            -scheme YTCleanPro \
-            -destination "platform=iOS Simulator,id=$DEST_ID" \
-            -derivedDataPath build/dd
-
-      - name: Build Unsigned ARM64 IPA (iphoneos)
+      - name: Verify JS Engine, Plist & Build Unsigned ARM64 IPA (iphoneos)
         working-directory: ios
         run: |
           set -o pipefail
+          node tests/ios_js_engine.test.js
+          plutil -lint Info.plist
           xcodebuild archive \
             -project YTCleanPro.xcodeproj \
             -scheme YTCleanPro \
@@ -71,10 +40,42 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
+          ls -la build/YTCleanPro.xcarchive/Products/Applications/YTCleanPro.app
+          test ! -d build/YTCleanPro.xcarchive/Products/Applications/YTCleanPro.app/Resources
+          plutil -p build/YTCleanPro.xcarchive/Products/Applications/YTCleanPro.app/Info.plist | grep CFBundleIdentifier
           mkdir -p build/Payload
           cp -R build/YTCleanPro.xcarchive/Products/Applications/YTCleanPro.app build/Payload/
           cd build && zip -r ../YTCleanPro-unsigned.ipa Payload
           ls -lh ../YTCleanPro-unsigned.ipa
+
+      - name: Run Swift XCTests on iOS Simulator
+        working-directory: ios
+        run: |
+          DEST_ID=$(python3 -c '
+          import json, subprocess
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          for rt, devs in sorted(data["devices"].items(), reverse=True):
+              if "iOS" not in rt: continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      print(d["udid"])
+                      raise SystemExit(0)
+          ')
+          echo "Using iOS Simulator UDID=$DEST_ID"
+          xcrun simctl boot "$DEST_ID" || true
+          xcodebuild build-for-testing \
+            -project YTCleanPro.xcodeproj \
+            -scheme YTCleanPro \
+            -destination "platform=iOS Simulator,id=$DEST_ID" \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY="-"
+          ls -la build/dd/Build/Products/Debug-iphonesimulator/YTCleanPro.app
+          xcodebuild test-without-building \
+            -project YTCleanPro.xcodeproj \
+            -scheme YTCleanPro \
+            -destination "platform=iOS Simulator,id=$DEST_ID" \
+            -derivedDataPath build/dd
 
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4

@@ -3,7 +3,6 @@ options:
   bundleIdPrefix: com.ytclean
   deploymentTarget:
     iOS: "16.0"
-  xcodeVersion: "16.4"
   createIntermediateGroups: true
 settings:
   base:
