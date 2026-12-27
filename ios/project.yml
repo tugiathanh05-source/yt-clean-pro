@@ -21,7 +21,7 @@ targets:
     sources:
       - path: Sources
       - path: Resources
-        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ytclean.pro.ios

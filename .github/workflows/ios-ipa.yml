@@ -34,21 +34,29 @@ jobs:
           DEST_ID=$(python3 -c '
           import json, subprocess
           data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
-          for rt, devs in sorted(data["devices"].items(), reverse=True):
-              if "iOS" not in rt: continue
-              for d in devs:
+          rts = sorted([k for k in data["devices"] if "iOS" in k], reverse=True)
+          ordered = [k for k in rts if "iOS-18" in k] + [k for k in rts if "iOS-18" not in k]
+          for rt in ordered:
+              for d in data["devices"][rt]:
                   if d.get("isAvailable") and "iPhone" in d.get("name", ""):
                       print(d["udid"])
                       raise SystemExit(0)
           ')
           echo "Using iOS Simulator UDID=$DEST_ID"
-          xcodebuild test \
+          xcodebuild build-for-testing \
             -project YTCleanPro.xcodeproj \
             -scheme YTCleanPro \
             -destination "platform=iOS Simulator,id=$DEST_ID" \
             -derivedDataPath build/dd \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY="-"
+          ls -la build/dd/Build/Products/Debug-iphonesimulator/YTCleanPro.app
+          plutil -p build/dd/Build/Products/Debug-iphonesimulator/YTCleanPro.app/Info.plist | grep CFBundleIdentifier
+          xcodebuild test-without-building \
+            -project YTCleanPro.xcodeproj \
+            -scheme YTCleanPro \
+            -destination "platform=iOS Simulator,id=$DEST_ID" \
+            -derivedDataPath build/dd
 
       - name: Build Unsigned ARM64 IPA (iphoneos)
         working-directory: ios
