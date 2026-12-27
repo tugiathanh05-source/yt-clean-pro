@@ -39,6 +39,8 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: Tests
+        excludes:
+          - "*.js"
     dependencies:
       - target: YTCleanPro
     settings:

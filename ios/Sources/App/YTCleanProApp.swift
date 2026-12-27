@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import WebKit
 
 struct JsonBackupDocument: FileDocument {
     static var readableContentTypes: [UTType] { [.json] }
