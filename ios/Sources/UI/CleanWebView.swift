@@ -220,10 +220,11 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
         }
     }
 
-    func openGoogleSignInSheet(initialUrl: String = WebPlayerStore.googleSignInUrl) {
-        if oauthWebView != nil, oauthOpeningUrl == initialUrl { return }
-        oauthOpeningUrl = initialUrl
-        oauthSawAuthDomain = AdBlockUrlHelper.isGoogleAuthUrl(initialUrl)
+    func openGoogleSignInSheet(initialUrl: String? = nil) {
+        let resolvedUrl = initialUrl ?? Self.googleSignInUrl
+        if oauthWebView != nil, oauthOpeningUrl == resolvedUrl { return }
+        oauthOpeningUrl = resolvedUrl
+        oauthSawAuthDomain = AdBlockUrlHelper.isGoogleAuthUrl(resolvedUrl)
         oauthPopupWebView = nil
         oauthStatusText = "Đang mở trang đăng nhập Google..."
 
@@ -239,7 +240,7 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
         popup.backgroundColor = .black
         popup.navigationDelegate = self
         popup.uiDelegate = self
-        let target = URL(string: initialUrl) ?? URL(string: Self.googleSignInUrl)!
+        let target = URL(string: resolvedUrl) ?? URL(string: Self.googleSignInUrl)!
         popup.load(URLRequest(url: target))
         oauthWebView = popup
     }
@@ -285,8 +286,8 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
 
     // MARK: - WKScriptMessageHandler
     nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let ev = body["event"] as? String else { return }
-        Task { @MainActor in
+        MainActor.assumeIsolated {
+            guard let body = message.body as? [String: Any], let ev = body["event"] as? String else { return }
             switch ev {
             case "adBlocked":
                 let delta = (body["delta"] as? Int) ?? 0
@@ -349,7 +350,7 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
 
     // MARK: - WKNavigationDelegate & WKUIDelegate
     nonisolated func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             let urlStr = webView.url?.absoluteString ?? ""
             if webView === self.oauthWebView || webView === self.oauthPopupWebView {
                 if AdBlockUrlHelper.isGoogleAuthUrl(urlStr) {
@@ -361,7 +362,7 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
     }
 
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             let urlStr = webView.url?.absoluteString ?? ""
             if webView === self.oauthWebView || webView === self.oauthPopupWebView {
                 if AdBlockUrlHelper.isGoogleAuthUrl(urlStr) {
@@ -399,49 +400,44 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
-        let urlStr = navigationAction.request.url?.absoluteString ?? ""
-        let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
-        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        MainActor.assumeIsolated {
+            let urlStr = navigationAction.request.url?.absoluteString ?? ""
+            let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
+            let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
 
-        if webView === self.oauthWebView || webView === self.oauthPopupWebView {
-            if scheme == "http" || scheme == "https" {
-                decisionHandler(.allow)
-            } else {
-                // Handle youtube:// or intent:// handoff at the end of Google login cleanly inside app
-                Task { @MainActor in
-                    self.refreshCookieLoginState { signedIn in
+            if webView === self.oauthWebView || webView === self.oauthPopupWebView {
+                if scheme == "http" || scheme == "https" {
+                    decisionHandler(.allow)
+                } else {
+                    self.refreshCookieLoginState { [weak self] signedIn in
                         if signedIn {
-                            self.closeOAuthSheetAndSync(forceReloadMain: true)
+                            self?.closeOAuthSheetAndSync(forceReloadMain: true)
                         }
                     }
+                    decisionHandler(.cancel)
                 }
-                decisionHandler(.cancel)
+                return
             }
-            return
-        }
 
-        if scheme == "http" || scheme == "https" {
-            if isMainFrame && AdBlockUrlHelper.isGoogleSignInEntryUrl(urlStr) {
-                decisionHandler(.cancel)
-                Task { @MainActor in
+            if scheme == "http" || scheme == "https" {
+                if isMainFrame && AdBlockUrlHelper.isGoogleSignInEntryUrl(urlStr) {
+                    decisionHandler(.cancel)
                     self.openGoogleSignInSheet(initialUrl: urlStr)
+                    return
                 }
-                return
-            }
-            if let host = navigationAction.request.url?.host,
-               !AdBlockUrlHelper.isInternalGoogleOrYouTubeHost(host),
-               navigationAction.navigationType == .linkActivated {
-                Task { @MainActor in
+                if let host = navigationAction.request.url?.host,
+                   !AdBlockUrlHelper.isInternalGoogleOrYouTubeHost(host),
+                   navigationAction.navigationType == .linkActivated {
                     if let url = URL(string: urlStr) {
-                        await UIApplication.shared.open(url)
+                        UIApplication.shared.open(url, options: [:], completionHandler: nil)
                     }
+                    decisionHandler(.cancel)
+                    return
                 }
+                decisionHandler(.allow)
+            } else {
                 decisionHandler(.cancel)
-                return
             }
-            decisionHandler(.allow)
-        } else {
-            decisionHandler(.cancel)
         }
     }
 
@@ -451,36 +447,35 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if webView === self.oauthWebView || webView === self.oauthPopupWebView {
-            let child = WKWebView(frame: .zero, configuration: configuration)
-            child.customUserAgent = Self.safariMobileUA
-            child.backgroundColor = .black
-            child.navigationDelegate = self
-            child.uiDelegate = self
-            Task { @MainActor in
+        return MainActor.assumeIsolated {
+            if webView === self.oauthWebView || webView === self.oauthPopupWebView {
+                let child = WKWebView(frame: .zero, configuration: configuration)
+                child.customUserAgent = Self.safariMobileUA
+                child.backgroundColor = .black
+                child.navigationDelegate = self
+                child.uiDelegate = self
                 self.oauthPopupWebView = child
+                return child
             }
-            return child
-        }
-        if navigationAction.targetFrame == nil {
-            let req = navigationAction.request
-            let urlStr = req.url?.absoluteString ?? ""
-            Task { @MainActor in
+            if navigationAction.targetFrame == nil {
+                let req = navigationAction.request
+                let urlStr = req.url?.absoluteString ?? ""
                 if AdBlockUrlHelper.isGoogleSignInEntryUrl(urlStr) {
                     self.openGoogleSignInSheet(initialUrl: urlStr)
                 } else {
                     webView.load(req)
                 }
             }
+            return nil
         }
-        return nil
     }
 
     nonisolated func webViewDidClose(_ webView: WKWebView) {
-        Task { @MainActor in
+        MainActor.assumeIsolated {
             if webView === self.oauthPopupWebView {
                 self.oauthPopupWebView = nil
-                self.refreshCookieLoginState { signedIn in
+                self.refreshCookieLoginState { [weak self] signedIn in
+                    guard let self else { return }
                     if signedIn && self.oauthSawAuthDomain {
                         self.closeOAuthSheetAndSync(forceReloadMain: true)
                     }
