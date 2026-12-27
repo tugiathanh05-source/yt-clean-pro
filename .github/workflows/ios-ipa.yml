@@ -24,18 +24,18 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      - name: Run iOS Unit Tests on Simulator
+      - name: Run iOS JS & Swift Unit Tests on Simulator
         working-directory: ios
         run: |
+          node tests/ios_js_engine.test.js
           DEST_ID=$(xcrun simctl list devices available iPhone | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | head -n 1)
           echo "Using Simulator UDID=$DEST_ID"
           xcodebuild test \
             -project YTCleanPro.xcodeproj \
             -scheme YTCleanPro \
             -destination "platform=iOS Simulator,id=$DEST_ID" \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY="-"
 
       - name: Build Unsigned ARM64 IPA (iphoneos)
         working-directory: ios
