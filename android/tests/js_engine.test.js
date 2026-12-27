@@ -77,4 +77,48 @@ test("extractVideoId handles watch, youtu.be, shorts, and music URLs", () => {
   assert.strictEqual(engine.extractVideoId("https://music.youtube.com/watch?v=ZzYyXx98765&list=RD"), "ZzYyXx98765");
 });
 
+test("isCorsAudioSafe blocks cross-origin googlevideo WebAudio hijack while allowing same-origin and MSE blob", () => {
+  assert.strictEqual(
+    engine.isCorsAudioSafe("https://rr1---sn.googlevideo.com/videoplayback?id=abc", "https://m.youtube.com"),
+    false
+  );
+  assert.strictEqual(
+    engine.isCorsAudioSafe("blob:https://m.youtube.com/12345-6789", "https://m.youtube.com"),
+    true
+  );
+  assert.strictEqual(
+    engine.isCorsAudioSafe("", "https://m.youtube.com"),
+    false
+  );
+});
+
+test("shouldAutoUnmute fixes muted autoplay start unless user muted or ad is playing", () => {
+  assert.strictEqual(engine.shouldAutoUnmute(true, false, 1.0, false), true);
+  assert.strictEqual(engine.shouldAutoUnmute(true, true, 1.0, false), false);
+  assert.strictEqual(engine.shouldAutoUnmute(true, false, 1.0, true), false);
+  assert.strictEqual(engine.shouldAutoUnmute(false, false, 1.0, false), false);
+  assert.strictEqual(engine.shouldAutoUnmute(true, false, 0.0, false), false);
+});
+
+test("pickNextVideoHref selects next distinct video instead of seeking current track", () => {
+  const candidates = [
+    "/watch?v=dQw4w9WgXcQ",
+    "https://m.youtube.com/watch?v=nextSong999&list=RD",
+    "/watch?v=other222222"
+  ];
+  assert.strictEqual(
+    engine.pickNextVideoHref(candidates, "dQw4w9WgXcQ"),
+    "https://m.youtube.com/watch?v=nextSong999&list=RD"
+  );
+  assert.strictEqual(engine.pickNextVideoHref(["/watch?v=dQw4w9WgXcQ"], "dQw4w9WgXcQ"), "");
+});
+
+test("background pause interception, external interrupt, and jumpAhead hooks are present", () => {
+  assert.strictEqual(engineSource.includes("HTMLMediaElement.prototype.pause"), true);
+  assert.strictEqual(engineSource.includes("setExternalInterrupt("), true);
+  assert.strictEqual(engineSource.includes("shouldAllowAutoResume"), true);
+  assert.strictEqual(engineSource.includes("jumpAhead()"), true);
+  assert.strictEqual(engineSource.includes("setPlaybackQualityRange(\"tiny\""), true);
+});
+
 console.log(`ALL ${passed}/${passed} JS ENGINE TESTS PASSED`);

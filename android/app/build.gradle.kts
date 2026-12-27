@@ -71,6 +71,11 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            it.minHeapSize = "64m"
+            it.maxHeapSize = "192m"
+            it.jvmArgs("-XX:+UseSerialGC")
+        }
     }
 }
 

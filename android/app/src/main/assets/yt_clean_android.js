@@ -145,6 +145,37 @@
     return "";
   }
 
+  function isCorsAudioSafe(src, pageOrigin) {
+    if (!src || typeof src !== "string") return false;
+    if (src.startsWith("blob:") || src.startsWith("data:")) return true;
+    try {
+      const u = new URL(src, pageOrigin || "https://m.youtube.com");
+      return u.origin === (pageOrigin || "https://m.youtube.com");
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function shouldAutoUnmute(isVideoMuted, isAdPlaying, volumeScale, userMuted) {
+    if (isAdPlaying || !isVideoMuted || userMuted) return false;
+    return Number(volumeScale) > 0.02;
+  }
+
+  function pickNextVideoHref(candidateHrefs, currentVideoId) {
+    if (!Array.isArray(candidateHrefs) || candidateHrefs.length === 0) return "";
+    const cur = (currentVideoId || "").trim();
+    for (let i = 0; i < candidateHrefs.length; i++) {
+      const href = candidateHrefs[i];
+      if (!href || typeof href !== "string") continue;
+      if (href.indexOf("/watch") === -1) continue;
+      const candidateVid = extractVideoId(href.startsWith("http") ? href : "https://m.youtube.com" + href);
+      if (candidateVid && candidateVid !== cur) {
+        return href;
+      }
+    }
+    return "";
+  }
+
   // Export pure helpers for Node.js Layer-1 unit testing
   if (typeof module !== "undefined" && module.exports) {
     module.exports = {
@@ -152,7 +183,10 @@
       prunePlayerPayload,
       shouldSkipAB,
       findSponsorSkipTarget,
-      extractVideoId
+      extractVideoId,
+      isCorsAudioSafe,
+      shouldAutoUnmute,
+      pickNextVideoHref
     };
   }
 
@@ -172,12 +206,15 @@
     adBlock: true,
     sponsorBlock: true,
     backgroundPlay: true,
+    autoNext: true,
     amoledBlack: true,
     hideShorts: false,
     hideComments: false,
     hideEndCards: false,
     audioOnly: false,
     monoMix: false,
+    continueWatching: true,
+    ambientMode: true,
     playbackRate: 1.0,
     preferredQuality: "hd720",
     volumeScale: 1.0,
@@ -187,12 +224,21 @@
     blockedKeywords: [],
     segments: [],
     lastVideoId: "",
+    lastResumedVid: "",
+    lastProgressSaveAt: 0,
+    videoChangedAt: 0,
+    observedPlaybackForVid: "",
     lastPlaying: false,
     lastTitle: "",
     lastChannel: "",
     userPaused: false,
+    userMuted: false,
+    externalInterrupted: false,
+    lastUnexpectedPauseAt: 0,
     lastUserTapMs: 0,
+    explicitPauseUntil: 0,
     adMutedByUs: false,
+    lastAutoNextAt: 0,
     autoResumeTimes: [],
     guardedVideos: typeof WeakSet !== "undefined" ? new WeakSet() : null,
     audioCtx: null,
@@ -217,16 +263,20 @@
   // 1. Background Playback Visibility Spoof (keeps audio alive on screen-off)
   // -------------------------------------------------------------------------
   try {
+    const origHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+    const origVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState");
     Object.defineProperty(document, "hidden", {
       configurable: true,
       get() {
-        return state.backgroundPlay ? false : false;
+        if (state.backgroundPlay) return false;
+        return origHiddenDesc && origHiddenDesc.get ? Boolean(origHiddenDesc.get.call(this)) : false;
       }
     });
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
       get() {
-        return "visible";
+        if (state.backgroundPlay) return "visible";
+        return origVisDesc && origVisDesc.get ? origVisDesc.get.call(this) : "visible";
       }
     });
     const origAddDoc = document.addEventListener.bind(document);
@@ -236,20 +286,67 @@
       }
       return origAddDoc(type, listener, options);
     };
-    // Track genuine user taps inside player so intentional pause is respected while involuntary pauses auto-resume
+    const origHasFocus = document.hasFocus ? document.hasFocus.bind(document) : null;
+    document.hasFocus = function () {
+      if (state.backgroundPlay) return true;
+      return origHasFocus ? origHasFocus() : true;
+    };
+    try {
+      Object.defineProperty(document, "onvisibilitychange", {
+        configurable: true,
+        get() { return null; },
+        set() {}
+      });
+    } catch (_) {}
+    // Track genuine user play/pause or mute taps inside player without misclassifying random HUD/fullscreen taps as pause!
     origAddDoc("pointerdown", function (ev) {
       const t = ev && ev.target;
-      if (t && t.closest && (t.closest(".html5-video-player") || t.closest("video") || t.closest("ytmusic-player-bar") || t.closest("ytm-shorts-player"))) {
-        state.lastUserTapMs = Date.now();
+      if (t && t.closest) {
+        if (t.closest(".ytp-mute-button, [aria-label*='Mute'], [aria-label*='Tắt tiếng']")) {
+          state.userMuted = true;
+        } else if (t.closest(".ytm-unmute-button, .ytp-unmute, [aria-label*='Unmute'], [aria-label*='Bật tiếng']")) {
+          state.userMuted = false;
+        }
+        if (
+          t.closest(
+            ".ytp-play-button, .ytm-play-button, .player-control-play-pause-icon, " +
+            "ytmusic-player-bar #play-pause-button, button[aria-label*='Pause'], button[aria-label*='Tạm dừng'], " +
+            "button[aria-label*='Play'], button[aria-label*='Phát']"
+          )
+        ) {
+          state.lastUserTapMs = Date.now();
+          state.explicitPauseUntil = Date.now() + 800;
+        }
       }
     }, true);
     const origAddWin = window.addEventListener.bind(window);
     window.addEventListener = function (type, listener, options) {
-      if (state.backgroundPlay && (type === "pagehide" || type === "blur")) {
+      if (state.backgroundPlay && (type === "pagehide" || type === "blur" || type === "visibilitychange" || type === "webkitvisibilitychange")) {
         return;
       }
       return origAddWin(type, listener, options);
     };
+    // Intercept involuntary .pause() triggered by Chromium background throttling / visibility transitions
+    if (typeof HTMLMediaElement !== "undefined" && HTMLMediaElement.prototype && HTMLMediaElement.prototype.pause) {
+      const origMediaPause = HTMLMediaElement.prototype.pause;
+      HTMLMediaElement.prototype.pause = function () {
+        const now = Date.now();
+        const allowed =
+          !state.backgroundPlay ||
+          state.userPaused ||
+          now < (state.explicitPauseUntil || 0) ||
+          now - (state.lastUserTapMs || 0) < 600 ||
+          isShortsPage() ||
+          this.ended;
+        const player = document.querySelector(".html5-video-player");
+        const inAd = Boolean(player && (player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting")));
+        if (allowed || inAd) {
+          return origMediaPause.apply(this, arguments);
+        }
+        // Ignore involuntary blur/visibility pauses so AudioFocus never thrashes in background
+        return undefined;
+      };
+    }
   } catch (_) {}
 
   // -------------------------------------------------------------------------
@@ -354,16 +451,16 @@
     html.ytc-amoled ytm-item-section-renderer {
       color-scheme: dark !important;
       background-color: #000000 !important;
-      color: #f8fafc !important;
+      color: #f1f1f1 !important;
       --yt-spec-base-background: #000000 !important;
-      --yt-spec-raised-background: #0f0f23 !important;
-      --yt-spec-menu-background: #1b1b30 !important;
-      --yt-spec-text-primary: #f8fafc !important;
-      --yt-spec-text-secondary: #94a3b8 !important;
-      --yt-spec-icon-active-other: #f8fafc !important;
-      --yt-spec-icon-inactive: #94a3b8 !important;
-      --yt-spec-brand-icon-inactive: #cbd5e1 !important;
-      --yt-spec-outline: #27273b !important;
+      --yt-spec-raised-background: #0f0f0f !important;
+      --yt-spec-menu-background: #1a1a1a !important;
+      --yt-spec-text-primary: #f1f1f1 !important;
+      --yt-spec-text-secondary: #aaaaaa !important;
+      --yt-spec-icon-active-other: #f1f1f1 !important;
+      --yt-spec-icon-inactive: #aaaaaa !important;
+      --yt-spec-brand-icon-inactive: #cccccc !important;
+      --yt-spec-outline: #2e2e2e !important;
     }
     html.ytc-amoled .slim-video-information-title,
     html.ytc-amoled .slim-video-information-title *,
@@ -374,20 +471,20 @@
     html.ytc-amoled .comment-text,
     html.ytc-amoled .yt-core-attributed-string,
     html.ytc-amoled h1, html.ytc-amoled h2, html.ytc-amoled h3, html.ytc-amoled h4 {
-      color: #f8fafc !important;
+      color: #f1f1f1 !important;
     }
     html.ytc-amoled .slim-video-information-subtitle,
     html.ytc-amoled .slim-video-information-subtitle *,
     html.ytc-amoled .subhead,
     html.ytc-amoled .ytm-badge-and-byline-renderer,
     html.ytc-amoled .ytm-badge-and-byline-renderer * {
-      color: #94a3b8 !important;
+      color: #aaaaaa !important;
     }
     html.ytc-amoled .yt-spec-button-shape-next--mono.yt-spec-button-shape-next--tonal,
     html.ytc-amoled .yt-spec-button-shape-next--mono.yt-spec-button-shape-next--outline,
     html.ytc-amoled ytm-comments-entry-point-header-renderer {
-      background-color: #1b1b30 !important;
-      color: #f8fafc !important;
+      background-color: #1a1a1a !important;
+      color: #f1f1f1 !important;
     }
     html.ytc-amoled c3-icon,
     html.ytc-amoled .yt-icon-shape svg {
@@ -412,6 +509,14 @@
     html.ytc-audio-only video.html5-main-video {
       opacity: 0.02 !important;
       filter: brightness(0) !important;
+    }
+    html.ytc-ambient #player-container-id,
+    html.ytc-ambient .player-container {
+      box-shadow: 0 8px 42px rgba(255, 0, 51, 0.14), 0 0 64px rgba(255, 255, 255, 0.06) !important;
+    }
+    ytd-popup-container:has(yt-mealbar-promo-renderer),
+    ytm-mealbar-promo-renderer {
+      display: none !important;
     }
     html.ytc-native-shell ytm-mobile-topbar-renderer,
     html.ytc-native-shell ytm-pivot-bar-renderer,
@@ -442,6 +547,7 @@
     root.classList.toggle("ytc-hide-comments", !!state.hideComments);
     root.classList.toggle("ytc-hide-endcards", !!state.hideEndCards);
     root.classList.toggle("ytc-audio-only", !!state.audioOnly);
+    root.classList.toggle("ytc-ambient", !!state.ambientMode);
     root.classList.toggle("ytc-native-shell", host === "m.youtube.com");
 
     if (!document.getElementById("ytclean-android-css")) {
@@ -462,21 +568,33 @@
         }
         return;
       }
+      // CRITICAL AUDIO FIX: Never attach createMediaElementSource() to a cross-origin
+      // progressive googlevideo.com <video> element without CORS, or Chromium WebAudio outputs zeroes (complete silence)!
+      if (!isCorsAudioSafe(video.currentSrc || video.src, window.location.origin)) {
+        return;
+      }
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       if (!state.audioCtx) state.audioCtx = new AC();
-      if (state.audioCtx.state === "suspended") state.audioCtx.resume().catch(() => {});
-      if (state.connectedVideo !== video) {
-        state.mediaSource = state.audioCtx.createMediaElementSource(video);
-        state.monoGain = state.audioCtx.createGain();
-        state.mediaSource.connect(state.monoGain);
-        state.monoGain.connect(state.audioCtx.destination);
-        state.connectedVideo = video;
-      }
-      if (state.monoGain) {
-        state.monoGain.channelCountMode = "explicit";
-        state.monoGain.channelCount = 1;
-        state.monoGain.channelInterpretation = "speakers";
+      const connectGraph = () => {
+        if (!state.monoMix || state.audioCtx.state !== "running") return;
+        if (state.connectedVideo !== video) {
+          state.mediaSource = state.audioCtx.createMediaElementSource(video);
+          state.monoGain = state.audioCtx.createGain();
+          state.mediaSource.connect(state.monoGain);
+          state.monoGain.connect(state.audioCtx.destination);
+          state.connectedVideo = video;
+        }
+        if (state.monoGain) {
+          state.monoGain.channelCountMode = "explicit";
+          state.monoGain.channelCount = 1;
+          state.monoGain.channelInterpretation = "speakers";
+        }
+      };
+      if (state.audioCtx.state === "running") {
+        connectGraph();
+      } else {
+        state.audioCtx.resume().then(connectGraph).catch(() => {});
       }
     } catch (_) {}
   }
@@ -515,29 +633,70 @@
 
     video.addEventListener("playing", function () {
       state.userPaused = false;
+      state.externalInterrupted = false;
+    });
+
+    video.addEventListener("ended", function () {
+      if (video.loop) return;
+      const player = document.querySelector(".html5-video-player");
+      const inAd = player && player.classList.contains("ad-showing");
+      const vid = extractVideoId(window.location.href) || state.lastVideoId;
+      if (
+        !inAd &&
+        state.autoNext &&
+        !isShortsPage() &&
+        vid &&
+        state.observedPlaybackForVid === vid &&
+        Date.now() - (state.videoChangedAt || 0) > 2000 &&
+        window.__YTCleanPro
+      ) {
+        window.setTimeout(function () {
+          if (video.ended && state.observedPlaybackForVid === vid) {
+            window.__YTCleanPro.nextTrack();
+          }
+        }, 1200);
+      }
     });
 
     video.addEventListener("pause", function () {
       const now = Date.now();
-      // If user tapped inside player within 900ms, respect intentional user pause
-      if (now - state.lastUserTapMs < 900) {
+      // Only treat pause as intentional user action if an explicit play/pause tap occurred within 450ms
+      if (now - state.lastUserTapMs < 450) {
         state.userPaused = true;
         return;
       }
       // On Shorts, swiping away pauses the old off-screen reel — do not resume off-screen reels
       if (isShortsPage()) return;
-      if (!state.backgroundPlay || state.userPaused || video.ended || video.readyState < 2) return;
+      if (!state.backgroundPlay || state.userPaused || state.externalInterrupted || video.ended || video.readyState < 1) return;
 
-      // Bounded auto-resume watchdog (max 3 involuntary-pause recoveries per 6 seconds)
-      state.autoResumeTimes = state.autoResumeTimes.filter((t) => now - t < 6000);
-      if (state.autoResumeTimes.length >= 3) return;
+      // Respect native Android AudioFocus / Phone Call / External Media arbitration
+      try {
+        const b = bridge();
+        if (b && typeof b.shouldAllowAutoResume === "function" && !b.shouldAllowAutoResume()) {
+          state.externalInterrupted = true;
+          if (typeof b.onUnexpectedSystemPause === "function") b.onUnexpectedSystemPause();
+          return;
+        }
+      } catch (_) {}
+
+      // Wait cleanly (650ms) so Android AudioPlaybackCallback / OS AudioFocus arbitration settles before evaluating resume
+      state.lastUnexpectedPauseAt = now;
+      state.autoResumeTimes = state.autoResumeTimes.filter((t) => now - t < 4000);
+      if (state.autoResumeTimes.length >= 2) return;
       state.autoResumeTimes.push(now);
 
       window.setTimeout(function () {
-        if (!state.userPaused && video.paused && !video.ended && getActiveVideo() === video) {
-          video.play().catch(() => {});
-        }
-      }, 260);
+        if (state.externalInterrupted || state.userPaused || !video.paused || video.ended || getActiveVideo() !== video) return;
+        try {
+          const b = bridge();
+          if (b && typeof b.shouldAllowAutoResume === "function" && !b.shouldAllowAutoResume()) {
+            state.externalInterrupted = true;
+            if (typeof b.onUnexpectedSystemPause === "function") b.onUnexpectedSystemPause();
+            return;
+          }
+        } catch (_) {}
+        video.play().catch(() => {});
+      }, 650);
     });
   }
 
@@ -545,18 +704,18 @@
     let title = "";
     let channel = "";
     const h1 =
+      document.querySelector("ytmusic-player-bar .title, ytmusic-player-bar yt-formatted-string.title") ||
       document.querySelector(".slim-video-information-title .yt-core-attributed-string") ||
       document.querySelector("h2.slim-video-information-title") ||
-      document.querySelector("ytmusic-player-bar .title") ||
       document.querySelector("h1.ytd-watch-metadata");
     if (h1 && h1.textContent) title = h1.textContent.trim();
-    if (!title) title = (document.title || "YT Clean Pro").replace(/\s*-\s*YouTube.*$/i, "").trim();
+    if (!title) title = (document.title || "YT Clean Pro").replace(/\s*[-\|]\s*YouTube(\s+Music)?.*$/i, "").trim();
 
     const ch =
+      document.querySelector("ytmusic-player-bar .byline, ytmusic-player-bar .subtitle yt-formatted-string") ||
       document.querySelector(".slim-owner-channel-name .yt-core-attributed-string") ||
-      document.querySelector("ytmusic-player-bar .byline") ||
       document.querySelector("#channel-name a");
-    if (ch && ch.textContent) channel = ch.textContent.trim();
+    if (ch && ch.textContent) channel = ch.textContent.trim().split("•")[0].trim();
     return { title: title || "YT Clean Pro", channel: channel || "YouTube" };
   }
 
@@ -586,6 +745,8 @@
 
     if (vid && vid !== state.lastVideoId) {
       state.lastVideoId = vid;
+      state.videoChangedAt = Date.now();
+      state.observedPlaybackForVid = "";
       state.lastQualityVid = "";
       state.segments = [];
       state.loopA = null;
@@ -598,7 +759,7 @@
       } catch (_) {}
     }
 
-    // Enforce preferred HD / Hi-Fi Opus audio quality once per regular video (skip Shorts to keep reel swipe instant)
+    // Set ceiling quality gently WITHOUT locking min == max (prevents DASH audio buffer starvation after 10-30s!)
     if (
       vid &&
       !isShortsPage() &&
@@ -612,7 +773,7 @@
         const mp = document.getElementById("movie_player");
         if (mp && typeof mp.setPlaybackQualityRange === "function") {
           const wasPlaying = !video.paused;
-          mp.setPlaybackQualityRange(state.preferredQuality, state.preferredQuality);
+          mp.setPlaybackQualityRange("tiny", state.preferredQuality);
           if (typeof mp.setPlaybackQuality === "function") {
             mp.setPlaybackQuality(state.preferredQuality);
           }
@@ -624,6 +785,41 @@
 
     if (video) {
       installAntiPauseGuard(video);
+      const mp = document.querySelector(".html5-video-player");
+      const inAdNow = Boolean(mp && (mp.classList.contains("ad-showing") || mp.classList.contains("ad-interrupting")));
+      if (!inAdNow && vid && !video.ended && video.readyState >= 2 && isFinite(video.duration) && video.duration > 4 && video.currentTime < video.duration - 1.5) {
+        state.observedPlaybackForVid = vid;
+        // YouTube Premium: Continue Watching auto-resume & local timestamp save
+        if (state.continueWatching !== false && video.duration > 60 && !isShortsPage()) {
+          if (state.lastResumedVid !== vid) {
+            state.lastResumedVid = vid;
+            try {
+              const hasExplicitT = /[?&](?:t|time_continue)=/.test(window.location.search || "");
+              if (!hasExplicitT && video.currentTime < 6) {
+                const map = JSON.parse(window.localStorage.getItem("__ytclean_progress_v1") || "{}");
+                const saved = map && map[vid];
+                if (saved && saved.t > 12 && saved.t < video.duration - 15) {
+                  video.currentTime = saved.t;
+                }
+              }
+            } catch (_) {}
+          }
+          const nowSave = Date.now();
+          if (!video.paused && nowSave - (state.lastProgressSaveAt || 0) >= 3500) {
+            state.lastProgressSaveAt = nowSave;
+            try {
+              const map = JSON.parse(window.localStorage.getItem("__ytclean_progress_v1") || "{}");
+              map[vid] = { t: Math.floor(video.currentTime), u: nowSave };
+              const keys = Object.keys(map);
+              if (keys.length > 40) {
+                keys.sort((a, b) => (map[a].u || 0) - (map[b].u || 0));
+                delete map[keys[0]];
+              }
+              window.localStorage.setItem("__ytclean_progress_v1", JSON.stringify(map));
+            } catch (_) {}
+          }
+        }
+      }
       // Layer-3 SSAI ad skipper fallback (require actual ad overlay/skip marker so real videos are never skipped)
       const player = document.querySelector(".html5-video-player");
       const hasAdOverlay = !!document.querySelector(
@@ -639,10 +835,14 @@
         state.adMutedByUs = true;
         notifyBlocked(1);
       } else {
-        // Only unmute if WE muted during an ad skip (never force-unmute autoplay video without gesture or Chromium pauses it!)
-        if (state.adMutedByUs && video.muted && state.volumeScale > 0.01) {
+        // CRITICAL AUDIO FIX: Unmute BOTH ad-skips AND mobile autoplay muted starts + click overlay unmute button!
+        if (state.adMutedByUs || shouldAutoUnmute(video.muted, false, state.volumeScale, state.userMuted)) {
           video.muted = false;
           state.adMutedByUs = false;
+        }
+        const unmuteBtn = document.querySelector('.ytm-unmute-button, .ytp-unmute, button[aria-label*="Unmute"], button[aria-label*="Bật tiếng"]');
+        if (unmuteBtn && unmuteBtn.offsetParent !== null && !state.userMuted) {
+          unmuteBtn.click();
         }
         if (Math.abs(video.playbackRate - state.playbackRate) > 0.01) {
           video.playbackRate = state.playbackRate;
@@ -650,17 +850,44 @@
         if (Math.abs(video.volume - state.volumeScale) > 0.02) {
           video.volume = Math.max(0, Math.min(1, state.volumeScale));
         }
+        // Recover cleanly ONLY if no phone call, no external media app, and unexpected-pause cooldown settled
+        if (
+          state.backgroundPlay &&
+          !state.userPaused &&
+          !state.externalInterrupted &&
+          !isShortsPage() &&
+          video.paused &&
+          !video.ended &&
+          vid &&
+          state.observedPlaybackForVid === vid &&
+          Date.now() - (state.lastUnexpectedPauseAt || 0) > 1100 &&
+          Date.now() - (state.lastUserTapMs || 0) > 1200
+        ) {
+          let allowResume = true;
+          try {
+            const b = bridge();
+            if (b && typeof b.shouldAllowAutoResume === "function" && !b.shouldAllowAutoResume()) {
+              allowResume = false;
+              state.externalInterrupted = true;
+            }
+          } catch (_) {}
+          if (allowResume) video.play().catch(() => {});
+        }
       }
 
-      // SponsorBlock auto-skip
+      // SponsorBlock auto-skip (and advance cleanly when outro reaches end of video)
       if (state.sponsorBlock && state.segments.length > 0 && !video.paused) {
         const seg = findSponsorSkipTarget(video.currentTime, state.segments);
         if (seg) {
-          video.currentTime = seg.end;
           try {
             const b = bridge();
             if (b && typeof b.onSponsorSkipped === "function") b.onSponsorSkipped(seg.category);
           } catch (_) {}
+          if (isFinite(video.duration) && seg.end >= video.duration - 0.8 && state.autoNext && !video.loop && state.observedPlaybackForVid === vid && window.__YTCleanPro) {
+            window.__YTCleanPro.nextTrack();
+          } else {
+            video.currentTime = seg.end;
+          }
         }
       }
 
@@ -669,8 +896,13 @@
         video.currentTime = state.loopA;
       }
 
-      // Mono Mix for 1-ear motorbike safety
-      if (state.monoMix) applyMonoAudio(video);
+      // Mono Mix for 1-ear motorbike safety (keep AudioContext running in background)
+      if (state.monoMix) {
+        if (state.audioCtx && state.audioCtx.state !== "running" && !video.paused) {
+          state.audioCtx.resume().catch(() => {});
+        }
+        applyMonoAudio(video);
+      }
 
       // Anti-pause "Video paused. Continue watching?" auto-confirm
       const confirmBtn = document.querySelector("yt-confirm-dialog-renderer #confirm-button button, .yt-confirm-dialog-renderer button");
@@ -757,7 +989,7 @@
         const mp = document.getElementById("movie_player");
         if (mp && state.preferredQuality !== "auto") {
           if (typeof mp.setPlaybackQualityRange === "function") {
-            mp.setPlaybackQualityRange(state.preferredQuality, state.preferredQuality);
+            mp.setPlaybackQualityRange("tiny", state.preferredQuality);
           }
           if (typeof mp.setPlaybackQuality === "function") {
             mp.setPlaybackQuality(state.preferredQuality);
@@ -804,26 +1036,56 @@
     },
     play() {
       state.userPaused = false;
+      state.externalInterrupted = false;
       const v = getActiveVideo();
       if (v) v.play().catch(() => {});
     },
     pause() {
       state.userPaused = true;
+      state.explicitPauseUntil = Date.now() + 1200;
       const v = getActiveVideo();
       if (v) v.pause();
+    },
+    setExternalInterrupt(active, resumeOnClear) {
+      state.externalInterrupted = !!active;
+      const v = getActiveVideo();
+      if (active) {
+        state.explicitPauseUntil = Date.now() + 2500;
+        if (v && !v.paused) {
+          try { v.pause(); } catch (_) {}
+        }
+      } else if (resumeOnClear && !state.userPaused && v && v.paused && !v.ended) {
+        v.play().catch(() => {});
+      }
     },
     togglePlayPause() {
       const v = getActiveVideo();
       if (!v) return false;
       if (v.paused) {
         state.userPaused = false;
+        state.externalInterrupted = false;
         v.play().catch(() => {});
         return true;
       } else {
         state.userPaused = true;
+        state.explicitPauseUntil = Date.now() + 1200;
         v.pause();
         return false;
       }
+    },
+    jumpAhead() {
+      const v = getActiveVideo();
+      if (!v || !isFinite(v.duration) || v.duration <= 0) return false;
+      const cur = v.currentTime || 0;
+      const poi = (state.segments || []).find((s) => s.category === "poi_highlight" && s.start > cur + 1);
+      if (poi) {
+        v.currentTime = poi.start;
+        return true;
+      }
+      // Fallback: inspect YouTube heatmap peak or skip +15s highlight
+      const target = Math.min(v.duration - 2, cur + 15);
+      v.currentTime = target;
+      return true;
     },
     seekBy(deltaSec) {
       const v = getActiveVideo();
@@ -840,26 +1102,106 @@
       if (v) v.loop = !!enabled;
     },
     nextTrack() {
-      const nextBtn =
-        document.querySelector(".ytp-next-button") ||
-        document.querySelector("ytmusic-player-bar .next-button") ||
-        document.querySelector('button[aria-label*="Next"], button[aria-label*="Tiếp"]');
-      if (nextBtn) {
-        nextBtn.click();
-      } else {
-        this.seekBy(15);
+      const now = Date.now();
+      if (now - (state.lastAutoNextAt || 0) < 1200) return false;
+      state.lastAutoNextAt = now;
+
+      const isVisible = (el) => Boolean(el && (el.offsetParent !== null || el.closest && el.closest("ytmusic-player-bar")));
+      const curVid = extractVideoId(window.location.href) || state.lastVideoId;
+
+      if (isShortsPage()) {
+        const nextShort = document.querySelector('#navigation-button-down button, button[aria-label*="Next video"], button[aria-label*="Video tiếp theo"]');
+        if (nextShort) {
+          nextShort.click();
+          return true;
+        }
+        window.scrollBy({ top: window.innerHeight || 700, behavior: "smooth" });
+        return true;
       }
+
+      const priorityBtns = [
+        document.querySelector(".ytp-autonav-endscreen-upnext-play-button"),
+        document.querySelector("a.ytp-autonav-endscreen-upnext-button"),
+        document.querySelector("ytmusic-player-bar tp-yt-paper-icon-button.next-button"),
+        document.querySelector("ytmusic-player-bar .next-button"),
+        document.querySelector('tp-yt-paper-icon-button.next-button'),
+        document.querySelector('.ytp-next-button:not([aria-disabled="true"])')
+      ];
+      for (let i = 0; i < priorityBtns.length; i++) {
+        const btn = priorityBtns[i];
+        if (btn && isVisible(btn) && btn.getAttribute("aria-disabled") !== "true") {
+          btn.click();
+          return true;
+        }
+      }
+
+      // Collect next recommended / playlist track on Mobile YouTube (NEVER seek 15s on track-skip!)
+      const linkNodes = document.querySelectorAll(
+        'ytm-compact-autoplay-renderer a[href*="/watch?v="], ' +
+        'ytm-playlist-panel-video-renderer[selected] + ytm-playlist-panel-video-renderer a[href*="/watch?v="], ' +
+        'ytm-video-with-context-renderer a[href*="/watch?v="], ' +
+        'ytm-compact-video-renderer a[href*="/watch?v="], ' +
+        'yt-lockup-view-model a[href*="/watch?v="], ' +
+        'a[href^="/watch?v="]'
+      );
+      const hrefs = [];
+      for (let i = 0; i < linkNodes.length; i++) {
+        const h = linkNodes[i].getAttribute("href") || linkNodes[i].href;
+        if (h) hrefs.push(h);
+      }
+      const nextHref = pickNextVideoHref(hrefs, curVid);
+      if (nextHref) {
+        for (let i = 0; i < linkNodes.length; i++) {
+          const h = linkNodes[i].getAttribute("href") || linkNodes[i].href;
+          if (h === nextHref) {
+            linkNodes[i].click();
+            return true;
+          }
+        }
+        window.location.href = nextHref;
+        return true;
+      }
+
+      const mp = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
+      if (mp && typeof mp.nextVideo === "function") {
+        try {
+          mp.nextVideo();
+          return true;
+        } catch (_) {}
+      }
+      return false;
     },
     prevTrack() {
-      const prevBtn =
-        document.querySelector(".ytp-prev-button") ||
-        document.querySelector("ytmusic-player-bar .previous-button") ||
-        document.querySelector('button[aria-label*="Previous"], button[aria-label*="Trước"]');
-      if (prevBtn) {
-        prevBtn.click();
-      } else {
-        this.seekBy(-15);
+      if (isShortsPage()) {
+        const prevShort = document.querySelector('#navigation-button-up button, button[aria-label*="Previous video"]');
+        if (prevShort) {
+          prevShort.click();
+          return true;
+        }
+        window.scrollBy({ top: -(window.innerHeight || 700), behavior: "smooth" });
+        return true;
       }
+      const prevBtn =
+        document.querySelector("ytmusic-player-bar tp-yt-paper-icon-button.previous-button") ||
+        document.querySelector("ytmusic-player-bar .previous-button") ||
+        document.querySelector('tp-yt-paper-icon-button.previous-button') ||
+        document.querySelector('.ytp-prev-button:not([aria-disabled="true"])');
+      if (prevBtn && prevBtn.getAttribute("aria-disabled") !== "true") {
+        prevBtn.click();
+        return true;
+      }
+      const mp = document.getElementById("movie_player") || document.querySelector(".html5-video-player");
+      if (mp && typeof mp.previousVideo === "function") {
+        try {
+          mp.previousVideo();
+          return true;
+        } catch (_) {}
+      }
+      if (window.history && window.history.length > 1) {
+        window.history.back();
+        return true;
+      }
+      return false;
     },
     captureFrameDataUrl() {
       const v = getActiveVideo();

@@ -1,0 +1,63 @@
+name: Build iOS Unsigned IPA (Sideloadly / 3uTools Ready)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-ipa.yml'
+  workflow_dispatch:
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Xcode & XcodeGen
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Run iOS Unit Tests on Simulator
+        working-directory: ios
+        run: |
+          DEST_ID=$(xcrun simctl list devices available iPhone | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | head -n 1)
+          echo "Using Simulator UDID=$DEST_ID"
+          xcodebuild test \
+            -project YTCleanPro.xcodeproj \
+            -scheme YTCleanPro \
+            -destination "platform=iOS Simulator,id=$DEST_ID" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build Unsigned ARM64 IPA (iphoneos)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project YTCleanPro.xcodeproj \
+            -scheme YTCleanPro \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/YTCleanPro.xcarchive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+          mkdir -p build/Payload
+          cp -R build/YTCleanPro.xcarchive/Products/Applications/YTCleanPro.app build/Payload/
+          cd build && zip -r ../YTCleanPro-unsigned.ipa Payload
+          ls -lh ../YTCleanPro-unsigned.ipa
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YTCleanPro-unsigned-ipa
+          path: ios/YTCleanPro-unsigned.ipa
+          retention-days: 30

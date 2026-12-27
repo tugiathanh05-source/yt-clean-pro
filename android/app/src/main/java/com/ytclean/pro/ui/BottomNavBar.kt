@@ -38,7 +38,7 @@ class BottomNavBar(
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundColor(UiKit.COLOR_SURFACE_BAR)
         setPadding(UiKit.dp(context, 4), UiKit.dp(context, 6), UiKit.dp(context, 4), UiKit.dp(context, 6))
-        elevation = UiKit.dp(context, 8).toFloat()
+        elevation = UiKit.dp(context, 10).toFloat()
 
         for (tab in AppTab.entries) {
             val col = LinearLayout(context).apply {
@@ -65,7 +65,7 @@ class BottomNavBar(
                 setPadding(0, UiKit.dp(context, 2), 0, 0)
             }
 
-            col.addView(pill)
+            col.addView(pill, LayoutParams(UiKit.dp(context, 62), UiKit.dp(context, 30)))
             col.addView(label)
             addView(col, LayoutParams(0, UiKit.dp(context, 52), 1f))
             tabViews[tab] = TabView(col, pill, icon, label)
@@ -78,9 +78,9 @@ class BottomNavBar(
         for ((tab, view) in tabViews) {
             val isSel = tab == active
             if (isSel) {
-                view.pill.background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_CARD, 16, UiKit.COLOR_ACCENT_GREEN, 1)
-                view.icon.setColorFilter(UiKit.COLOR_ACCENT_GREEN)
-                view.label.setTextColor(UiKit.COLOR_ACCENT_GREEN)
+                view.pill.background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_MUTED, 15)
+                view.icon.setColorFilter(android.graphics.Color.WHITE)
+                view.label.setTextColor(android.graphics.Color.WHITE)
                 view.label.setTypeface(null, Typeface.BOLD)
             } else {
                 view.pill.background = null

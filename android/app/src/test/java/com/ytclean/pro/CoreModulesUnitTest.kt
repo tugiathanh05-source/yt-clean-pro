@@ -1,8 +1,11 @@
 package com.ytclean.pro
 
+import android.media.AudioAttributes
+import android.media.AudioManager
 import com.ytclean.pro.adblock.AdBlockUrlFilter
 import com.ytclean.pro.adblock.RydClient
 import com.ytclean.pro.adblock.SponsorBlockClient
+import com.ytclean.pro.audio.AudioFocusController
 import com.ytclean.pro.data.BookmarkAndQueueStore
 import com.ytclean.pro.data.QueueItem
 import com.ytclean.pro.data.RidePlaylist
@@ -25,6 +28,7 @@ class CoreModulesUnitTest {
         assertTrue(AdBlockUrlFilter.shouldBlock("https://rr1---sn.googlevideo.com/videoplayback?id=1&oad=1"))
 
         assertFalse(AdBlockUrlFilter.shouldBlock("https://rr1---sn.googlevideo.com/videoplayback?id=1&itag=140"))
+        assertFalse(AdBlockUrlFilter.shouldBlock("https://www.youtube.com/api/stats/atr?ns=yt"))
         assertFalse(AdBlockUrlFilter.shouldBlock("https://accounts.google.com/v3/signin"))
         assertFalse(AdBlockUrlFilter.shouldBlock("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"))
         assertFalse(AdBlockUrlFilter.shouldBlock("https://googleads.g.doubleclick.net/pagead/id", adBlockEnabled = false))
@@ -121,5 +125,58 @@ class CoreModulesUnitTest {
         val rRestored = BookmarkAndQueueStore.parseRidePlaylists(BookmarkAndQueueStore.serializeRidePlaylists(rides))
         assertEquals(1, rRestored.size)
         assertEquals("Nhạc Cao Tốc", rRestored[0].name)
+    }
+
+    @Test
+    fun audioFocus_detectsCallsAndOtherMediaApps() {
+        // Phone call or VoIP mode immediately pauses and blocks auto-resume
+        val inCall = AudioFocusController.classifyAudioEnvironment(
+            audioMode = AudioManager.MODE_IN_CALL,
+            activeUsages = listOf(AudioAttributes.USAGE_MEDIA),
+            ourAppPlaying = true
+        )
+        assertTrue(inCall.callActive)
+
+        val voipUsage = AudioFocusController.classifyAudioEnvironment(
+            audioMode = AudioManager.MODE_NORMAL,
+            activeUsages = listOf(AudioAttributes.USAGE_VOICE_COMMUNICATION, AudioAttributes.USAGE_MEDIA),
+            ourAppPlaying = true
+        )
+        assertTrue(voipUsage.callActive)
+
+        // Competing external video/music app playing alongside us (>= 2 USAGE_MEDIA active streams)
+        val competing = AudioFocusController.classifyAudioEnvironment(
+            audioMode = AudioManager.MODE_NORMAL,
+            activeUsages = listOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_MEDIA),
+            ourAppPlaying = true
+        )
+        assertFalse(competing.callActive)
+        assertTrue(competing.otherMediaCompetingWhenPlaying)
+
+        // When paused, another app still playing media blocks JS auto-resume
+        val externalActive = AudioFocusController.classifyAudioEnvironment(
+            audioMode = AudioManager.MODE_NORMAL,
+            activeUsages = listOf(AudioAttributes.USAGE_MEDIA),
+            ourAppPlaying = false
+        )
+        assertTrue(externalActive.otherMediaActiveWhilePaused)
+
+        // When paused, another app still playing music via isMusicActive also blocks JS auto-resume
+        val externalMusicOnly = AudioFocusController.classifyAudioEnvironment(
+            audioMode = AudioManager.MODE_NORMAL,
+            activeUsages = emptyList(),
+            ourAppPlaying = false,
+            isMusicActive = true
+        )
+        assertTrue(externalMusicOnly.otherMediaActiveWhilePaused)
+
+        // Normal idle environment when paused allows background auto-resume guard
+        val cleanIdle = AudioFocusController.classifyAudioEnvironment(
+            audioMode = AudioManager.MODE_NORMAL,
+            activeUsages = emptyList(),
+            ourAppPlaying = false
+        )
+        assertFalse(cleanIdle.callActive)
+        assertFalse(cleanIdle.otherMediaActiveWhilePaused)
     }
 }

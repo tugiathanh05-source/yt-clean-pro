@@ -1,9 +1,9 @@
 body {
   margin: 0;
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-  background: #0f172a;
-  color: #f8fafc;
-  width: 280px;
+  font-family: "YouTube Sans", "Roboto", "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: #0f0f0f;
+  color: #f1f1f1;
+  width: 300px;
 }
 
 .wrap {
@@ -14,22 +14,40 @@ body {
   margin-bottom: 12px;
 }
 
+.badge-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.yt-badge {
+  display: inline-block;
+  background: linear-gradient(135deg, #ff0033, #ff4e45);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
 .title {
   font-size: 16px;
   font-weight: 800;
-  color: #38bdf8;
+  color: #ffffff;
+  letter-spacing: -0.2px;
 }
 
 .sub {
   font-size: 11px;
-  color: #94a3b8;
-  margin-top: 2px;
+  color: #aaaaaa;
 }
 
 .stat-box {
-  background: #1e293b;
-  border: 1px solid #334155;
-  border-radius: 12px;
+  background: #1a1a1a;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
   padding: 10px 12px;
   margin-bottom: 12px;
   text-align: center;
@@ -37,20 +55,20 @@ body {
 
 .stat-label {
   font-size: 11.5px;
-  color: #cbd5e1;
+  color: #aaaaaa;
 }
 
 .stat-num {
   font-size: 26px;
   font-weight: 900;
-  color: #10b981;
+  color: #2ba640;
   margin-top: 2px;
 }
 
 .toggles {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
   margin-bottom: 12px;
 }
 
@@ -60,32 +78,37 @@ body {
   justify-content: space-between;
   gap: 8px;
   font-size: 12.5px;
-  background: #1e293b;
+  background: #1a1a1a;
+  border: 1px solid rgba(255, 255, 255, 0.06);
   padding: 8px 10px;
-  border-radius: 9px;
+  border-radius: 10px;
   cursor: pointer;
+}
+
+.row:hover {
+  background: #242424;
 }
 
 .row input[type="checkbox"] {
   width: 16px;
   height: 16px;
-  accent-color: #10b981;
+  accent-color: #ff0033;
   cursor: pointer;
 }
 
 .btn {
   width: 100%;
-  padding: 8px 10px;
-  border-radius: 9px;
-  border: 1px solid #475569;
-  background: transparent;
-  color: #cbd5e1;
+  padding: 9px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #212121;
+  color: #f1f1f1;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
 }
 
 .btn:hover {
-  background: #1e293b;
+  background: #303030;
   color: #ffffff;
 }

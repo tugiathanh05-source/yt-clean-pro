@@ -1,23 +1,26 @@
 package com.ytclean.pro.audio
 
 import android.media.audiofx.BassBoost
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.os.Build
 
 /**
- * Hi-Fi AudioEffect controller:
- * - When Preset == OFF (default), ALL Android AudioEffect instances are strictly RELEASED
- *   (never attached to session 0), keeping Android AudioFlinger on its pure untouched Hi-Fi path
- *   with zero software resampling, zero DRC pumping, and zero distortion!
- * - When a preset IS selected, applies clean audiophile-grade anti-clipping EQ curves.
+ * Hi-Fi AudioEffect controller + YouTube Premium Stable Volume (DynamicsProcessing API 28+):
+ * - When Preset == OFF and stableVolume == false, ALL Android AudioEffect instances are strictly RELEASED
+ *   (never attached to session 0), keeping Android AudioFlinger on its pure untouched Hi-Fi path.
+ * - When Preset != OFF or stableVolume == true, applies audiophile EQ / gentle leveling without harsh clipping.
  */
 class AudioEffectsManager {
 
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var loudness: LoudnessEnhancer? = null
+    private var dynamics: DynamicsProcessing? = null
     private var lastAppliedPreset: Int = -1
     private var lastAppliedLoudness: Int = -1
+    private var lastStableVolume: Boolean = false
 
     enum class Preset(val id: Int, val label: String) {
         OFF(0, "Hi-Fi Gốc (Không méo tiếng — Khuyên dùng)"),
@@ -38,20 +41,24 @@ class AudioEffectsManager {
         }
     }
 
-    fun applyPreset(presetId: Int, extraLoudnessMb: Int = 0) {
-        if (presetId == lastAppliedPreset && extraLoudnessMb == lastAppliedLoudness) return
+    fun applyPreset(presetId: Int, extraLoudnessMb: Int = 0, stableVolume: Boolean = false) {
+        if (presetId == lastAppliedPreset && extraLoudnessMb == lastAppliedLoudness && stableVolume == lastStableVolume) return
         lastAppliedPreset = presetId
         lastAppliedLoudness = extraLoudnessMb
-        // CRITICAL HI-FI FIX: Never hold AudioEffect objects on session 0 when OFF!
-        if (presetId == Preset.OFF.id && extraLoudnessMb <= 0) {
+        lastStableVolume = stableVolume
+        // CRITICAL HI-FI FIX: Never hold AudioEffect objects on session 0 when OFF and Stable Volume is OFF!
+        if (presetId == Preset.OFF.id && extraLoudnessMb <= 0 && !stableVolume) {
             release()
             return
         }
 
-        initIfNeeded()
+        if (presetId != Preset.OFF.id || extraLoudnessMb > 0) {
+            initIfNeeded()
+        }
+        applyStableVolume(stableVolume)
         val eq = equalizer ?: return
         try {
-            eq.enabled = true
+            eq.enabled = presetId != Preset.OFF.id
             val bands = eq.numberOfBands.toInt()
             val minLv = eq.bandLevelRange[0].toInt()
             val maxLv = eq.bandLevelRange[1].toInt()
@@ -85,6 +92,7 @@ class AudioEffectsManager {
                 if (strength > 0) bb.setStrength(strength)
             }
 
+            // Only set LoudnessEnhancer when explicitly positive; avoid buggy HAL attenuation on some OEMs
             loudness?.let { ld ->
                 val presetBoost = when (presetId) {
                     Preset.WIND_RIDER.id -> 260
@@ -92,10 +100,49 @@ class AudioEffectsManager {
                     else -> 0
                 }
                 val totalGain = (presetBoost + extraLoudnessMb).coerceIn(0, 400)
-                ld.enabled = totalGain > 0
-                if (totalGain > 0) ld.setTargetGain(totalGain)
+                if (totalGain > 0) {
+                    ld.enabled = true
+                    ld.setTargetGain(totalGain)
+                } else {
+                    ld.enabled = false
+                }
             }
         } catch (_: Throwable) {
+            release()
+        }
+    }
+
+    private fun applyStableVolume(enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        if (!enabled) {
+            try { dynamics?.enabled = false } catch (_: Throwable) {}
+            try { dynamics?.release() } catch (_: Throwable) {}
+            dynamics = null
+            return
+        }
+        try {
+            if (dynamics == null) {
+                val cfg = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    1,
+                    false, 0,
+                    false, 0,
+                    false, 0,
+                    true
+                ).apply {
+                    setLimiterAllChannelsTo(
+                        DynamicsProcessing.Limiter(
+                            true, true, 0,
+                            2.5f, 65.0f, 3.5f, -3.5f, 1.8f
+                        )
+                    )
+                }.build()
+                dynamics = DynamicsProcessing(0, 0, cfg)
+            }
+            dynamics?.enabled = true
+        } catch (_: Throwable) {
+            try { dynamics?.release() } catch (_: Throwable) {}
+            dynamics = null
         }
     }
 
@@ -103,13 +150,17 @@ class AudioEffectsManager {
         try { equalizer?.enabled = false } catch (_: Throwable) {}
         try { bassBoost?.enabled = false } catch (_: Throwable) {}
         try { loudness?.enabled = false } catch (_: Throwable) {}
+        try { dynamics?.enabled = false } catch (_: Throwable) {}
         try { equalizer?.release() } catch (_: Throwable) {}
         try { bassBoost?.release() } catch (_: Throwable) {}
         try { loudness?.release() } catch (_: Throwable) {}
+        try { dynamics?.release() } catch (_: Throwable) {}
         equalizer = null
         bassBoost = null
         loudness = null
+        dynamics = null
         lastAppliedPreset = -1
         lastAppliedLoudness = -1
+        lastStableVolume = false
     }
 }

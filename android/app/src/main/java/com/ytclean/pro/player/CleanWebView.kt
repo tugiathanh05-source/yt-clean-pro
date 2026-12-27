@@ -36,4 +36,28 @@ class CleanWebView @JvmOverloads constructor(
             super.onWindowVisibilityChanged(visibility)
         }
     }
+
+    override fun dispatchWindowVisibilityChanged(visibility: Int) {
+        if (keepPlayingInBackground && visibility != View.VISIBLE) {
+            super.dispatchWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.dispatchWindowVisibilityChanged(visibility)
+        }
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        if (changedView === this && keepPlayingInBackground && visibility != View.VISIBLE) {
+            super.onVisibilityChanged(changedView, View.VISIBLE)
+        } else {
+            super.onVisibilityChanged(changedView, visibility)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        if (keepPlayingInBackground && !hasWindowFocus) {
+            super.onWindowFocusChanged(true)
+        } else {
+            super.onWindowFocusChanged(hasWindowFocus)
+        }
+    }
 }

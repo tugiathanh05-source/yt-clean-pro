@@ -24,7 +24,9 @@ class LibraryTabView(
     private val onOpenBookmark: (VideoBookmark) -> Unit,
     private val onDeleteBookmark: (Int) -> Unit,
     private val onOpenQueueItem: (QueueItem) -> Unit,
-    private val onDeleteQueueItem: (Int) -> Unit
+    private val onDeleteQueueItem: (Int) -> Unit,
+    private val onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
+    private val onClearQueue: () -> Unit = {}
 ) : ScrollView(context) {
 
     private val bookmarkList: LinearLayout
@@ -144,10 +146,84 @@ class LibraryTabView(
         if (queue.isEmpty()) {
             queueList.addView(emptyCard("Hàng chờ cục bộ đang trống. Bấm \"+ Hàng chờ\" để thêm video phát sau."))
         } else {
+            val clearBtn = TextView(context).apply {
+                text = "Xóa toàn bộ hàng chờ (${queue.size} bài)"
+                textSize = 12f
+                setTextColor(UiKit.COLOR_ACCENT_RED_SOFT)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(UiKit.dp(context, 4), 0, 0, UiKit.dp(context, 8))
+                setOnClickListener { onClearQueue() }
+            }
+            queueList.addView(clearBtn)
             queue.forEachIndexed { idx, q ->
                 queueList.addView(
-                    itemCard("${idx + 1}. ${q.title}", q.url, { onOpenQueueItem(q) }, { onDeleteQueueItem(idx) })
+                    queueItemCard(idx, queue.size, q)
                 )
+            }
+        }
+    }
+
+    private fun queueItemCard(idx: Int, total: Int, q: QueueItem): LinearLayout {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_CARD, 14, UiKit.COLOR_BORDER, 1)
+            setPadding(UiKit.dp(context, 14), UiKit.dp(context, 12), UiKit.dp(context, 8), UiKit.dp(context, 12))
+            setOnClickListener { onOpenQueueItem(q) }
+        }
+        val textCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(TextView(context).apply {
+            text = "${idx + 1}. ${q.title}"
+            textSize = 14f
+            setTextColor(UiKit.COLOR_TEXT_PRIMARY)
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        textCol.addView(TextView(context).apply {
+            text = q.url
+            textSize = 12f
+            setTextColor(UiKit.COLOR_TEXT_SECONDARY)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, UiKit.dp(context, 3), 0, 0)
+        })
+        row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        if (idx > 0) {
+            row.addView(miniTextBtn("↑") { onMoveQueueItem(idx, -1) })
+        }
+        if (idx < total - 1) {
+            row.addView(miniTextBtn("↓") { onMoveQueueItem(idx, 1) })
+        }
+        val delBtn = ImageView(context).apply {
+            setImageResource(R.drawable.ic_delete)
+            setColorFilter(UiKit.COLOR_TEXT_SECONDARY)
+            contentDescription = "Delete Queue Item"
+            val pad = UiKit.dp(context, 8)
+            setPadding(pad, pad, pad, pad)
+            setOnClickListener { onDeleteQueueItem(idx) }
+        }
+        row.addView(delBtn, LinearLayout.LayoutParams(UiKit.dp(context, 38), UiKit.dp(context, 38)))
+
+        val wrap = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        wrap.addView(row, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = UiKit.dp(context, 10) })
+        return wrap
+    }
+
+    private fun miniTextBtn(symbol: String, onClick: () -> Unit): TextView {
+        return TextView(context).apply {
+            text = symbol
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(UiKit.COLOR_TEXT_PRIMARY)
+            setTypeface(null, Typeface.BOLD)
+            background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_MUTED, 10)
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(context, 32), UiKit.dp(context, 32)).apply {
+                rightMargin = UiKit.dp(context, 4)
             }
         }
     }

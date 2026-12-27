@@ -1,0 +1,42 @@
+[
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|adservice\\.google\\.com(\\.[a-z]+)?|ads\\.youtube\\.com|imasdk\\.googleapis\\.com|fundingchoicesmessages\\.google\\.com|s0\\.2mdn\\.net)(/|$)"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/(pagead|ptracking|get_midroll_info|api/stats/ads|api/stats/qoe\\?adformat|youtubei/v1/log_event|youtubei/v1/ad_break|pcs/activeview|adview|ad_data_204)"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://[^/]*googlevideo\\.com/.*[&?]oad="
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?(accounts\\.google\\.|accounts\\.youtube\\.com|myaccount\\.google\\.|gds\\.google\\.com|gstatic\\.com|googleusercontent\\.com|sponsor\\.ajay\\.app|returnyoutubedislikeapi\\.com)(/|$)"
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/api/stats/atr"
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
+  }
+]

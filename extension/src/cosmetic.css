@@ -12,6 +12,9 @@ ytd-statement-banner-renderer,
 ytd-brand-video-singleton-renderer,
 ytd-primetime-promo-renderer,
 ytd-mealbar-promo-renderer,
+ytd-popup-container tp-yt-paper-dialog:has(ytd-mealbar-promo-renderer),
+yt-upsell-dialog-renderer,
+ytd-enforcement-message-view-model,
 #player-ads,
 #masthead-ad,
 .ytp-ad-overlay-container,
@@ -19,6 +22,38 @@ ytd-mealbar-promo-renderer,
 .ytp-ad-module .ytp-ad-image-overlay,
 .ytd-merch-shelf-renderer {
   display: none !important;
+}
+
+/* Premium UI Polish */
+html.ytclean-premium-ui[dark],
+html.ytclean-premium-ui[dark] body,
+html.ytclean-premium-ui[dark] ytd-app {
+  --yt-spec-base-background: #0a0a0c !important;
+  --yt-spec-raised-background: #141418 !important;
+  background-color: #08080a !important;
+}
+html.ytclean-premium-ui #masthead-container ytd-masthead {
+  background: rgba(10, 10, 12, 0.86) !important;
+  backdrop-filter: blur(24px) saturate(160%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+}
+html.ytclean-premium-ui ytd-watch-flexy #movie_player,
+html.ytclean-premium-ui #player-container-inner {
+  border-radius: 14px !important;
+  overflow: hidden !important;
+}
+html.ytclean-ambient-mode ytd-watch-flexy #player-container-inner {
+  box-shadow: 0 0 92px 12px rgba(255, 0, 51, 0.16), 0 18px 50px rgba(0, 0, 0, 0.78) !important;
+}
+html.ytclean-hide-comments ytd-comments,
+html.ytclean-hide-comments #comments {
+  display: none !important;
+}
+html.ytclean-focus-mode #secondary,
+html.ytclean-focus-mode #related,
+html.ytclean-focus-mode ytd-live-chat-frame {
+  opacity: 0.14 !important;
+  transition: opacity 0.25s ease;
 }
 
 /* Optional: Hide YouTube Shorts when user toggles "Ẩn Shorts" */

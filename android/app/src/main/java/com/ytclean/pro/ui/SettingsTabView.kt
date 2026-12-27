@@ -99,9 +99,21 @@ class SettingsTabView(
         root.addView(adCard, cardLp())
 
         // CARD 3: BACKGROUND, AUDIO & EQ
-        val audioCard = createCard(R.drawable.ic_equalizer, "PHÁT NỀN · HẸN GIỜ · ÂM THANH PRO")
+        val audioCard = createCard(R.drawable.ic_equalizer, "PHÁT NỀN · YOUTUBE PREMIUM · ÂM THANH PRO")
+        audioCard.addView(switchRow("Tự chuyển video / bài tiếp theo (Auto-Next)", prefs.autoNextEnabled) {
+            prefs.autoNextEnabled = it; actions.onSyncConfig()
+        })
         audioCard.addView(switchRow("Phát nền khi tắt màn hình", prefs.backgroundPlayEnabled) {
             prefs.backgroundPlayEnabled = it; actions.onSyncConfig()
+        })
+        audioCard.addView(switchRow("Tiếp tục xem đúng giây đang dở (Continue Watching)", prefs.continueWatchingEnabled) {
+            prefs.continueWatchingEnabled = it; actions.onSyncConfig()
+        })
+        audioCard.addView(switchRow("Ánh sáng xung quanh khung video (Ambient Mode)", prefs.ambientModeEnabled) {
+            prefs.ambientModeEnabled = it; actions.onSyncConfig()
+        })
+        audioCard.addView(switchRow("Cân bằng âm lượng (Stable Volume)", prefs.stableVolumeEnabled) {
+            prefs.stableVolumeEnabled = it; actions.onSyncConfig()
         })
         audioCard.addView(switchRow("Tự động PiP khi bấm nút Home", prefs.autoPipEnabled) {
             prefs.autoPipEnabled = it; actions.onSyncConfig()
@@ -163,11 +175,11 @@ class SettingsTabView(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, UiKit.dp(context, 8))
         }
-        header.addView(UiKit.iconView(context, iconRes, 18, UiKit.COLOR_ACCENT_GREEN))
+        header.addView(UiKit.iconView(context, iconRes, 18, UiKit.COLOR_ACCENT_RED))
         header.addView(TextView(context).apply {
             text = title
             textSize = 12f
-            setTextColor(UiKit.COLOR_ACCENT_GREEN)
+            setTextColor(UiKit.COLOR_TEXT_PRIMARY)
             setTypeface(null, Typeface.BOLD)
             setPadding(UiKit.dp(context, 8), 0, 0, 0)
         })

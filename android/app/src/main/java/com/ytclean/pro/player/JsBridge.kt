@@ -14,6 +14,8 @@ interface JsBridgeListener {
         durationMs: Long,
         videoId: String
     )
+    fun shouldAllowAutoResume(): Boolean = true
+    fun onUnexpectedSystemPause() {}
 }
 
 class JsBridge(private val listener: JsBridgeListener) {
@@ -43,5 +45,15 @@ class JsBridge(private val listener: JsBridgeListener) {
         videoId: String
     ) {
         listener.onPlaybackState(playing, title, channel, positionMs, durationMs, videoId)
+    }
+
+    @JavascriptInterface
+    fun shouldAllowAutoResume(): Boolean {
+        return listener.shouldAllowAutoResume()
+    }
+
+    @JavascriptInterface
+    fun onUnexpectedSystemPause() {
+        listener.onUnexpectedSystemPause()
     }
 }

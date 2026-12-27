@@ -48,15 +48,15 @@ class MusicMoodBar(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             contentDescription = "Open Full Music Player"
-            background = UiKit.roundedBg(context, UiKit.COLOR_ACCENT_GREEN, 18)
+            background = UiKit.premiumGradientBg(context, 18)
             setPadding(UiKit.dp(context, 10), UiKit.dp(context, 6), UiKit.dp(context, 12), UiKit.dp(context, 6))
             setOnClickListener { onOpenFullPlayer() }
         }
-        playerPill.addView(UiKit.iconView(context, R.drawable.ic_music, 15, UiKit.COLOR_ON_ACCENT))
+        playerPill.addView(UiKit.iconView(context, R.drawable.ic_music, 15, android.graphics.Color.WHITE))
         playerPill.addView(TextView(context).apply {
             text = "Trình phát"
             textSize = 12f
-            setTextColor(UiKit.COLOR_ON_ACCENT)
+            setTextColor(android.graphics.Color.WHITE)
             setTypeface(null, Typeface.BOLD)
             setPadding(UiKit.dp(context, 5), 0, 0, 0)
         })

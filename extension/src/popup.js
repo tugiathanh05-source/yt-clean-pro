@@ -1,12 +1,19 @@
 const DEFAULTS = {
   enabled: true,
+  autoNext: true,
   sponsorBlock: true,
   antiPause: true,
+  loopVideo: false,
   hideShorts: false,
+  hideComments: false,
+  focusMode: false,
+  ambientMode: true,
+  continueWatching: true,
+  premiumUi: true,
   blockedCount: 0
 };
 
-const ids = ["enabled", "sponsorBlock", "antiPause", "hideShorts"];
+const ids = ["enabled", "autoNext", "sponsorBlock", "antiPause", "loopVideo", "hideShorts", "hideComments", "focusMode", "ambientMode", "continueWatching", "premiumUi"];
 
 chrome.storage.local.get(DEFAULTS, (res) => {
   const data = { ...DEFAULTS, ...(res || {}) };

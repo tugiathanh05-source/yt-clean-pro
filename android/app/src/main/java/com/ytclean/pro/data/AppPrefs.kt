@@ -25,6 +25,10 @@ class AppPrefs(context: Context) {
         get() = prefs.getBoolean("background_play", true)
         set(v) = prefs.edit().putBoolean("background_play", v).apply()
 
+    var autoNextEnabled: Boolean
+        get() = prefs.getBoolean("auto_next", true)
+        set(v) = prefs.edit().putBoolean("auto_next", v).apply()
+
     var amoledBlackEnabled: Boolean
         get() = prefs.getBoolean("amoled_black", true)
         set(v) = prefs.edit().putBoolean("amoled_black", v).apply()
@@ -134,17 +138,41 @@ class AppPrefs(context: Context) {
         get() = prefs.getString("quick_ride_playlists", DEFAULT_RIDE_PLAYLISTS) ?: DEFAULT_RIDE_PLAYLISTS
         set(v) = prefs.edit().putString("quick_ride_playlists", v).apply()
 
+    // YouTube Premium Experience Pack
+    var stableVolumeEnabled: Boolean
+        get() = prefs.getBoolean("stable_volume", false)
+        set(v) = prefs.edit().putBoolean("stable_volume", v).apply()
+
+    var continueWatchingEnabled: Boolean
+        get() = prefs.getBoolean("continue_watching", true)
+        set(v) = prefs.edit().putBoolean("continue_watching", v).apply()
+
+    var ambientModeEnabled: Boolean
+        get() = prefs.getBoolean("ambient_mode", true)
+        set(v) = prefs.edit().putBoolean("ambient_mode", v).apply()
+
+    var bubbleEdgeRight: Boolean
+        get() = prefs.getBoolean("bubble_edge_right", true)
+        set(v) = prefs.edit().putBoolean("bubble_edge_right", v).apply()
+
+    var bubbleYFraction: Float
+        get() = prefs.getFloat("bubble_y_frac", 0.72f).coerceIn(0.12f, 0.88f)
+        set(v) = prefs.edit().putFloat("bubble_y_frac", v.coerceIn(0.12f, 0.88f)).apply()
+
     fun toJsConfigJson(): String {
         val o = JSONObject()
         o.put("adBlock", adBlockEnabled)
         o.put("sponsorBlock", sponsorBlockEnabled)
         o.put("backgroundPlay", backgroundPlayEnabled)
+        o.put("autoNext", autoNextEnabled)
         o.put("amoledBlack", amoledBlackEnabled)
         o.put("hideShorts", hideShorts)
         o.put("hideComments", hideComments)
         o.put("hideEndCards", hideEndCards)
         o.put("audioOnly", audioOnlyMode)
         o.put("monoMix", monoMixEnabled)
+        o.put("continueWatching", continueWatchingEnabled)
+        o.put("ambientMode", ambientModeEnabled)
         o.put("playbackRate", playbackRate.toDouble())
         o.put("preferredQuality", preferredQuality)
         o.put("blockedKeywords", blockedKeywords)
@@ -158,6 +186,7 @@ class AppPrefs(context: Context) {
         root.put("sponsorBlockEnabled", sponsorBlockEnabled)
         root.put("rydEnabled", rydEnabled)
         root.put("backgroundPlayEnabled", backgroundPlayEnabled)
+        root.put("autoNextEnabled", autoNextEnabled)
         root.put("amoledBlackEnabled", amoledBlackEnabled)
         root.put("hideShorts", hideShorts)
         root.put("hideComments", hideComments)
@@ -180,6 +209,9 @@ class AppPrefs(context: Context) {
         root.put("bookmarks", JSONArray(bookmarksJson))
         root.put("queue", JSONArray(queueJson))
         root.put("quickRidePlaylists", JSONArray(quickRidePlaylistsJson))
+        root.put("stableVolumeEnabled", stableVolumeEnabled)
+        root.put("continueWatchingEnabled", continueWatchingEnabled)
+        root.put("ambientModeEnabled", ambientModeEnabled)
         return root.toString(2)
     }
 
@@ -190,6 +222,7 @@ class AppPrefs(context: Context) {
             if (root.has("sponsorBlockEnabled")) sponsorBlockEnabled = root.getBoolean("sponsorBlockEnabled")
             if (root.has("rydEnabled")) rydEnabled = root.getBoolean("rydEnabled")
             if (root.has("backgroundPlayEnabled")) backgroundPlayEnabled = root.getBoolean("backgroundPlayEnabled")
+            if (root.has("autoNextEnabled")) autoNextEnabled = root.getBoolean("autoNextEnabled")
             if (root.has("amoledBlackEnabled")) amoledBlackEnabled = root.getBoolean("amoledBlackEnabled")
             if (root.has("hideShorts")) hideShorts = root.getBoolean("hideShorts")
             if (root.has("hideComments")) hideComments = root.getBoolean("hideComments")
@@ -212,6 +245,9 @@ class AppPrefs(context: Context) {
             if (root.has("bookmarks")) bookmarksJson = root.getJSONArray("bookmarks").toString()
             if (root.has("queue")) queueJson = root.getJSONArray("queue").toString()
             if (root.has("quickRidePlaylists")) quickRidePlaylistsJson = root.getJSONArray("quickRidePlaylists").toString()
+            if (root.has("stableVolumeEnabled")) stableVolumeEnabled = root.getBoolean("stableVolumeEnabled")
+            if (root.has("continueWatchingEnabled")) continueWatchingEnabled = root.getBoolean("continueWatchingEnabled")
+            if (root.has("ambientModeEnabled")) ambientModeEnabled = root.getBoolean("ambientModeEnabled")
             true
         } catch (_: Throwable) {
             false

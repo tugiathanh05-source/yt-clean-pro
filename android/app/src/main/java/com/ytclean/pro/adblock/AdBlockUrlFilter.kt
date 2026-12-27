@@ -29,7 +29,6 @@ object AdBlockUrlFilter {
         "/pagead/",
         "/ptracking",
         "/api/stats/ads",
-        "/api/stats/atr",
         "/api/stats/qoe?adformat",
         "/youtubei/v1/log_event",
         "/youtubei/v1/ad_break",

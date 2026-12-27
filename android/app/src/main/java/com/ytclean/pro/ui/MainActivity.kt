@@ -16,6 +16,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -32,6 +33,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -51,6 +53,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.ytclean.pro.adblock.AdBlockUrlFilter
 import com.ytclean.pro.adblock.JsEngineInjector
@@ -86,8 +89,10 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     private lateinit var rootFrame: FrameLayout
     private lateinit var shellColumn: LinearLayout
     private lateinit var topBar: TopBarView
-    private lateinit var quickBar: QuickActionBar
     private lateinit var musicMoodBar: MusicMoodBar
+    private lateinit var floatingBubble: FloatingBubbleView
+    private lateinit var floatingDashboard: FloatingDashboardOverlay
+    private var currentTimerLabel: String? = null
     private lateinit var contentStack: FrameLayout
     private lateinit var webView: CleanWebView
     private var browseWebView: CleanWebView? = null
@@ -228,6 +233,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        volumeControlStream = AudioManager.STREAM_MUSIC
         prefs = AppPrefs(this)
 
         initManagers()
@@ -248,7 +254,10 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         bottomNav.selectTab(activeTab)
         topBar.updateAdCount(prefs.blockedCount)
         topBar.updateAccountLoggedIn(isGoogleSignedIn())
-        refreshQuickChips()
+        floatingBubble.updateAdCount(prefs.blockedCount)
+        floatingBubble.restorePosition(prefs.bubbleEdgeRight, prefs.bubbleYFraction)
+        floatingDashboard.updateAdAndTimer(prefs.blockedCount, null)
+        syncUiDashboard()
 
         webView.loadUrl(initialUrl)
     }
@@ -262,15 +271,34 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             onDuckVolume = { scale ->
                 mainHandler.post { evalJs("window.__YTCleanPro && window.__YTCleanPro.setVolumeScale($scale)") }
             },
-            onPauseRequested = { mainHandler.post { onMediaPause() } },
-            onResumeRequested = { mainHandler.post { onMediaPlay() } }
+            onPauseRequested = {
+                mainHandler.post {
+                    audioFocus.setOurPlaybackActive(false)
+                    onMediaPause()
+                }
+            },
+            onResumeRequested = { mainHandler.post { onMediaPlay() } },
+            onExternalInterrupt = { isCall ->
+                mainHandler.post {
+                    audioFocus.setOurPlaybackActive(false)
+                    evalJs("window.__YTCleanPro && window.__YTCleanPro.setExternalInterrupt(true, false)")
+                    toast(if (isCall) "Đã tạm dừng — đang có cuộc gọi" else "Đã tạm dừng — ứng dụng khác đang phát")
+                }
+            },
+            onCallEnded = {
+                mainHandler.post {
+                    evalJs("window.__YTCleanPro && window.__YTCleanPro.setExternalInterrupt(false, false)")
+                }
+            }
         )
 
         sleepTimer = SleepTimerManager(
             onTickRemainingMs = { rem ->
                 mainHandler.post {
                     val formatted = SleepTimerManager.formatRemaining(rem)
-                    topBar.updateTimer(if (rem > 0L) formatted else null)
+                    currentTimerLabel = if (rem > 0L) formatted else null
+                    topBar.updateTimer(currentTimerLabel)
+                    floatingDashboard.updateAdAndTimer(prefs.blockedCount, currentTimerLabel)
                 }
             },
             onVolumeScale = { scale ->
@@ -279,7 +307,9 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             onTimerFinished = {
                 mainHandler.post {
                     onMediaPause()
+                    currentTimerLabel = null
                     topBar.updateTimer(null)
+                    floatingDashboard.updateAdAndTimer(prefs.blockedCount, null)
                     toast("Đã hết hẹn giờ — tự động tạm dừng")
                 }
             }
@@ -318,6 +348,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         // 1. Dedicated 56dp Top Bar
         topBar = TopBarView(
             context = this,
+            onBackClick = { onBackPressedDispatcher.onBackPressed() },
             onHomeClick = { switchTab(AppTab.HOME, reloadUrl = "https://m.youtube.com/") },
             onSearchSubmit = { q -> performSearch(q) },
             onVoiceClick = { launchVoiceSearch() },
@@ -333,52 +364,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 56)
         ))
 
-        // 2. 44dp Quick Action Chip Bar (Full YouTube + Pure Tuber controls)
-        quickBar = QuickActionBar(
-            context = this,
-            onMinimizeBrowse = {
-                if (isBrowsingWithMiniPlayer) {
-                    exitBrowseToActiveVideo()
-                } else {
-                    minimizeVideoToBrowseHome()
-                }
-            },
-            onShorts = {
-                exitBrowseToActiveVideo()
-                switchTab(AppTab.HOME, reloadUrl = "https://m.youtube.com/shorts")
-                toast("Đang mở Shorts / Reels — Vuốt lên/xuống để chuyển video")
-            },
-            onQuality = { showQualityDialog() },
-            onCaptions = {
-                evalJs("window.__YTCleanPro && window.__YTCleanPro.toggleCaptions()")
-                toast("Đã bật/tắt Phụ đề (CC)")
-            },
-            onPip = { PipController.enterPip(this, isCurrentlyPlaying) },
-            onAudioOnly = {
-                prefs.audioOnlyMode = !prefs.audioOnlyMode
-                syncAllPreferencesToEngine()
-                refreshQuickChips()
-                toast(if (prefs.audioOnlyMode) "Đã bật Chỉ nghe Audio (Tiết kiệm 70% 4G)" else "Đã bật lại Video")
-            },
-            onEq = { showEqDialog() },
-            onSpeed = { showSpeedDialog() },
-            onABLoop = { showABLoopDialog() },
-            onMono = {
-                prefs.monoMixEnabled = !prefs.monoMixEnabled
-                syncAllPreferencesToEngine()
-                refreshQuickChips()
-                toast(if (prefs.monoMixEnabled) "Đã bật Nghe 1 Tai An Toàn (Mono L+R)" else "Đã chuyển về Stereo")
-            },
-            onBookmark = { saveCurrentBookmark() },
-            onQueue = { addCurrentToQueue() },
-            onSnapshot = { captureCleanFrame() },
-            onPocketLock = { pocketLock.lock() }
-        )
-        shellColumn.addView(quickBar, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(this, 44)
-        ))
-
-        // 2b. Official YouTube Music Mood & Studio Bar (visible on Tab YT Music)
+        // 2. Official YouTube Music Mood & Studio Bar (visible on Tab YT Music; main quick tools moved into Floating Bubble Dashboard)
         musicMoodBar = MusicMoodBar(
             context = this,
             onOpenFullPlayer = { openFullMusicPlayer() },
@@ -461,6 +447,22 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                     prefs.queueJson = BookmarkAndQueueStore.serializeQueue(list)
                     refreshLibraryTab()
                 }
+            },
+            onMoveQueueItem = { idx, delta ->
+                val list = BookmarkAndQueueStore.parseQueue(prefs.queueJson)
+                val target = idx + delta
+                if (idx in list.indices && target in list.indices) {
+                    val tmp = list[idx]
+                    list[idx] = list[target]
+                    list[target] = tmp
+                    prefs.queueJson = BookmarkAndQueueStore.serializeQueue(list)
+                    refreshLibraryTab()
+                }
+            },
+            onClearQueue = {
+                prefs.queueJson = "[]"
+                refreshLibraryTab()
+                toast("Đã xóa toàn bộ hàng chờ")
             }
         ).apply { visibility = View.GONE }
         contentStack.addView(libraryTab, FrameLayout.LayoutParams(
@@ -511,6 +513,174 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             insets
         }
 
+        // Draggable Floating Orb + Web-Style 4-Tab Glassmorphic Feature Dashboard Overlay
+        floatingDashboard = FloatingDashboardOverlay(
+            context = this,
+            prefs = prefs,
+            actions = object : DashboardActions {
+                override fun onNavBack() {
+                    if (isBrowsingWithMiniPlayer) {
+                        val bwv = browseWebView
+                        if (bwv != null && bwv.canGoBack()) bwv.goBack() else exitBrowseToActiveVideo()
+                    } else if (webView.canGoBack()) {
+                        webView.goBack()
+                    }
+                }
+                override fun onNavForward() {
+                    if (isBrowsingWithMiniPlayer) {
+                        browseWebView?.let { if (it.canGoForward()) it.goForward() }
+                    } else if (webView.canGoForward()) {
+                        webView.goForward()
+                    }
+                }
+                override fun onNavReload() {
+                    if (isBrowsingWithMiniPlayer) browseWebView?.reload() else webView.reload()
+                }
+                override fun onMinimizeBrowse() {
+                    if (isBrowsingWithMiniPlayer) exitBrowseToActiveVideo() else minimizeVideoToBrowseHome()
+                }
+                override fun onOpenShorts() {
+                    exitBrowseToActiveVideo()
+                    switchTab(AppTab.HOME, reloadUrl = "https://m.youtube.com/shorts")
+                    toast("Đang mở Shorts / Reels — Vuốt lên/xuống để chuyển video")
+                }
+                override fun onSeekBySec(delta: Int) {
+                    evalJs("window.__YTCleanPro && window.__YTCleanPro.seekBy($delta)")
+                }
+                override fun onTogglePlayPause() {
+                    evalJs("window.__YTCleanPro && window.__YTCleanPro.togglePlayPause()")
+                }
+                override fun onNextTrack() = onMediaNext()
+                override fun onOpenFullPlayer(initialDrawerTab: Int) {
+                    floatingDashboard.close()
+                    openFullMusicPlayer(initialDrawerTab)
+                }
+                override fun onJumpAhead() {
+                    evalJs("window.__YTCleanPro && window.__YTCleanPro.jumpAhead()")
+                    toast("⚡ Điểm hay (Jump Ahead)")
+                }
+                override fun onPip() = PipController.enterPip(this@MainActivity, isCurrentlyPlaying)
+                override fun onToggleAudioOnly() {
+                    prefs.audioOnlyMode = !prefs.audioOnlyMode
+                    syncAllPreferencesToEngine()
+                    syncUiDashboard()
+                    toast(if (prefs.audioOnlyMode) "Đã bật Chỉ nghe Audio (Tiết kiệm 70% 4G)" else "Đã bật lại Video")
+                }
+                override fun onToggleStableVolume() {
+                    prefs.stableVolumeEnabled = !prefs.stableVolumeEnabled
+                    syncAllPreferencesToEngine()
+                    syncUiDashboard()
+                    toast(if (prefs.stableVolumeEnabled) "Đã bật Cân bằng âm lượng (Stable Volume)" else "Đã tắt Cân bằng âm lượng")
+                }
+                override fun onABLoop() = showABLoopDialog()
+                override fun onSleepTimer() = showSleepTimerDialog()
+                override fun onCaptions() {
+                    evalJs("window.__YTCleanPro && window.__YTCleanPro.toggleCaptions()")
+                    toast("Đã bật/tắt Phụ đề (CC)")
+                }
+                override fun onSnapshot() = captureCleanFrame()
+                override fun onBookmark() = saveCurrentBookmark()
+                override fun onAddQueue() = addCurrentToQueue()
+                override fun onPickEq() = showEqDialog()
+                override fun onToggleMono() {
+                    prefs.monoMixEnabled = !prefs.monoMixEnabled
+                    syncAllPreferencesToEngine()
+                    syncUiDashboard()
+                    toast(if (prefs.monoMixEnabled) "Đã bật Nghe 1 Tai An Toàn (Mono L+R)" else "Đã chuyển về Stereo")
+                }
+                override fun onPocketLock() = pocketLock.lock()
+                override fun onPocketCoolMode() = activatePocketCoolRiderMode()
+                override fun onSelectSpeed(rate: Float) {
+                    prefs.playbackRate = rate
+                    evalJs("window.__YTCleanPro && window.__YTCleanPro.setPlaybackRate($rate)")
+                    syncUiDashboard()
+                    toast("Tốc độ: ${rate}x")
+                }
+                override fun onSelectQuality(qCode: String) {
+                    prefs.preferredQuality = qCode
+                    evalJs("window.__YTCleanPro && window.__YTCleanPro.setQuality('$qCode')")
+                    syncUiDashboard()
+                    toast("Đã chọn chất lượng: $qCode")
+                }
+                override fun onOpenTrackUrl(url: String) {
+                    switchTab(if (url.contains("music.youtube.com")) AppTab.MUSIC else AppTab.HOME, reloadUrl = url)
+                }
+                override fun onOpenQueueItem(item: QueueItem) {
+                    switchTab(if (item.url.contains("music.youtube.com")) AppTab.MUSIC else AppTab.HOME, reloadUrl = item.url)
+                }
+                override fun onMoveQueueItem(index: Int, delta: Int) {
+                    val list = BookmarkAndQueueStore.parseQueue(prefs.queueJson)
+                    val target = index + delta
+                    if (index in list.indices && target in list.indices) {
+                        val tmp = list[index]
+                        list[index] = list[target]
+                        list[target] = tmp
+                        prefs.queueJson = BookmarkAndQueueStore.serializeQueue(list)
+                        refreshLibraryTab()
+                    }
+                }
+                override fun onDeleteQueueItem(index: Int) {
+                    val list = BookmarkAndQueueStore.parseQueue(prefs.queueJson)
+                    if (index in list.indices) {
+                        list.removeAt(index)
+                        prefs.queueJson = BookmarkAndQueueStore.serializeQueue(list)
+                        refreshLibraryTab()
+                    }
+                }
+                override fun onClearQueue() {
+                    prefs.queueJson = "[]"
+                    refreshLibraryTab()
+                    toast("Đã xóa toàn bộ hàng chờ")
+                }
+                override fun onOpenBookmark(b: VideoBookmark) {
+                    val sep = if (b.url.contains("?")) "&" else "?"
+                    val target = "${b.url}${sep}t=${b.timestampSec}s"
+                    switchTab(if (target.contains("music.youtube.com")) AppTab.MUSIC else AppTab.HOME, reloadUrl = target)
+                }
+                override fun onOpenLyricsSearch(query: String) {
+                    performSearch(query)
+                }
+                override fun onOpenAdvancedSettings() {
+                    switchTab(AppTab.SETTINGS)
+                }
+                override fun onSyncConfig() {
+                    syncAllPreferencesToEngine()
+                    syncUiDashboard()
+                }
+                override fun onDismissed() {
+                    floatingBubble.setOpenState(false)
+                }
+            }
+        )
+        ViewCompat.setOnApplyWindowInsetsListener(floatingDashboard) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+        rootFrame.addView(floatingDashboard, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        floatingBubble = FloatingBubbleView(
+            context = this,
+            onTapOpenDashboard = {
+                if (floatingDashboard.isShowing()) {
+                    floatingDashboard.close()
+                    floatingBubble.setOpenState(false)
+                } else {
+                    floatingDashboard.open()
+                    floatingBubble.setOpenState(true)
+                }
+            },
+            onPositionCommitted = { edgeRight, yFraction ->
+                prefs.bubbleEdgeRight = edgeRight
+                prefs.bubbleYFraction = yFraction
+            }
+        )
+        rootFrame.addView(floatingBubble, FrameLayout.LayoutParams(
+            UiKit.dp(this, 62), UiKit.dp(this, 62)
+        ))
+
         // Fullscreen Video Overlay
         fullscreenContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -523,11 +693,18 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         // Full-Screen Native YouTube Music Player Overlay (Song/Video, Album Art, SeekBar, Lyrics, Up Next, EQ)
         fullMusicPlayer = FullMusicPlayerOverlay(
             context = this,
-            onCollapse = { },
+            onCollapse = {
+                miniPlayer.visibility = if (
+                    activeTab == AppTab.LIBRARY ||
+                    activeTab == AppTab.SETTINGS ||
+                    (activeTab == AppTab.RIDER && isCurrentlyPlaying) ||
+                    isBrowsingWithMiniPlayer
+                ) View.VISIBLE else View.GONE
+            },
             onSwitchSongVideoMode = { audioOnly ->
                 prefs.audioOnlyMode = audioOnly
                 syncAllPreferencesToEngine()
-                refreshQuickChips()
+                syncUiDashboard()
                 toast(if (audioOnly) "Chế độ Bài hát (Audio-Only tiết kiệm 70% 4G)" else "Chế độ Video")
             },
             onPipClick = { PipController.enterPip(this, isCurrentlyPlaying) },
@@ -555,10 +732,19 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             onMonoToggle = {
                 prefs.monoMixEnabled = !prefs.monoMixEnabled
                 syncAllPreferencesToEngine()
-                refreshQuickChips()
+                syncUiDashboard()
                 toast(if (prefs.monoMixEnabled) "Đã bật Nghe 1 Tai An Toàn (Mono L+R)" else "Đã chuyển về Stereo")
             },
-            onPocketLockClick = { pocketLock.lock() }
+            onPocketLockClick = { pocketLock.lock() },
+            onSeekBySec = { delta -> evalJs("window.__YTCleanPro && window.__YTCleanPro.seekBy($delta)") },
+            onJumpAheadClick = {
+                evalJs("window.__YTCleanPro && window.__YTCleanPro.jumpAhead()")
+                toast("⚡ Điểm hay (Jump Ahead)")
+            },
+            onQueueUpdated = { newQueue ->
+                prefs.queueJson = BookmarkAndQueueStore.serializeQueue(newQueue)
+                refreshLibraryTab()
+            }
         )
         ViewCompat.setOnApplyWindowInsetsListener(fullMusicPlayer) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -602,12 +788,19 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             isBrowsingWithMiniPlayer = false
             browseWebView?.visibility = View.GONE
         }
-        quickBar.visibility = if (tab == AppTab.HOME && !AdBlockUrlFilter.isGoogleAuthUrl(webView.url)) View.VISIBLE else View.GONE
+        val hideFloating = AdBlockUrlFilter.isGoogleAuthUrl(webView.url) || isInPictureInPictureMode
+        floatingBubble.visibility = if (hideFloating) View.GONE else View.VISIBLE
+        if (hideFloating) floatingDashboard.close()
         musicMoodBar.visibility = if (tab == AppTab.MUSIC && !AdBlockUrlFilter.isGoogleAuthUrl(webView.url)) View.VISIBLE else View.GONE
         riderTab.visibility = if (tab == AppTab.RIDER) View.VISIBLE else View.GONE
         libraryTab.visibility = if (tab == AppTab.LIBRARY) View.VISIBLE else View.GONE
         settingsTab.visibility = if (tab == AppTab.SETTINGS) View.VISIBLE else View.GONE
-        miniPlayer.visibility = if (tab == AppTab.LIBRARY || tab == AppTab.SETTINGS || isBrowsingWithMiniPlayer) View.VISIBLE else View.GONE
+        miniPlayer.visibility = if (
+            tab == AppTab.LIBRARY ||
+            tab == AppTab.SETTINGS ||
+            (tab == AppTab.RIDER && isCurrentlyPlaying) ||
+            isBrowsingWithMiniPlayer
+        ) View.VISIBLE else View.GONE
 
         if (tab == AppTab.RIDER) riderTab.bringToFront()
         if (tab == AppTab.LIBRARY) libraryTab.bringToFront()
@@ -617,24 +810,33 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             AppTab.HOME -> {
                 if (reloadUrl != null) {
                     isMusicMode = false
+                    currentPositionMs = 0L
+                    currentDurationMs = 0L
                     webView.loadUrl(reloadUrl)
                 } else if (isMusicMode) {
                     isMusicMode = false
+                    currentPositionMs = 0L
+                    currentDurationMs = 0L
                     webView.loadUrl("https://m.youtube.com/")
                 }
             }
             AppTab.MUSIC -> {
                 if (reloadUrl != null) {
                     isMusicMode = true
+                    currentPositionMs = 0L
+                    currentDurationMs = 0L
                     webView.loadUrl(reloadUrl)
                 } else if (!isMusicMode) {
                     isMusicMode = true
+                    currentPositionMs = 0L
+                    currentDurationMs = 0L
                     webView.loadUrl("https://music.youtube.com/")
                 }
             }
             AppTab.RIDER -> {
                 riderTab.bindPlaylists(BookmarkAndQueueStore.parseRidePlaylists(prefs.quickRidePlaylistsJson))
                 riderTab.updateNowPlaying(currentTitle, isCurrentlyPlaying, currentSpeedKmh)
+                riderTab.post { riderTab.scrollTo(0, 0) }
             }
             AppTab.LIBRARY -> refreshLibraryTab()
             AppTab.SETTINGS -> refreshSettingsTab()
@@ -655,37 +857,19 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
     }
 
     private fun refreshAllTabs() {
-        refreshQuickChips()
+        syncUiDashboard()
         refreshLibraryTab()
         refreshSettingsTab()
     }
 
-    private fun refreshQuickChips() {
-        val eqPreset = AudioEffectsManager.Preset.entries.find { it.id == prefs.eqPreset }
-        val eqShort = when (prefs.eqPreset) {
-            AudioEffectsManager.Preset.WIND_RIDER.id -> "EQ Gió"
-            AudioEffectsManager.Preset.VOCAL_PODCAST.id -> "EQ Giọng"
-            AudioEffectsManager.Preset.BASS_BOOST.id -> "EQ Bass"
-            AudioEffectsManager.Preset.BALANCED.id -> "EQ Sáng"
-            else -> "Hi-Fi"
+    private fun syncUiDashboard() {
+        if (::floatingDashboard.isInitialized) {
+            floatingDashboard.syncControlsState()
+            floatingDashboard.updateAdAndTimer(prefs.blockedCount, currentTimerLabel)
         }
-        val qShort = when (prefs.preferredQuality) {
-            "hd1080" -> "1080p HD"
-            "hd720" -> "720p HD"
-            "large" -> "480p"
-            "medium" -> "360p"
-            else -> "Tự động"
+        if (::floatingBubble.isInitialized) {
+            floatingBubble.updateAdCount(prefs.blockedCount)
         }
-        quickBar.updateState(
-            QuickChipState(
-                qualityLabel = qShort,
-                speedLabel = "${prefs.playbackRate}x",
-                audioOnly = prefs.audioOnlyMode,
-                monoMix = prefs.monoMixEnabled,
-                eqActive = eqPreset != null && eqPreset != AudioEffectsManager.Preset.OFF,
-                eqLabel = eqShort
-            )
-        )
     }
 
     /**
@@ -716,6 +900,24 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             } catch (_: Throwable) {}
         }
 
+        // Inject JS Ad-Pruner & Audio Guard BEFORE byte 0 via DocumentStartScript (prevents pre-injection race!)
+        if (!isPopup && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try {
+                WebViewCompat.addDocumentStartJavaScript(
+                    target,
+                    JsEngineInjector.loadEngineScript(this),
+                    setOf("https://*.youtube.com", "https://youtube.com", "https://*.youtu.be")
+                )
+            } catch (_: Throwable) {}
+        }
+
+        // Keep WebView renderer process priority high so audio/timers never get throttled/killed in background
+        if (!isPopup && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                target.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            } catch (_: Throwable) {}
+        }
+
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(target, true)
         if (!isPopup && prefs.amoledBlackEnabled) {
@@ -742,7 +944,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 if (AdBlockUrlFilter.isGoogleAuthUrl(url)) return null
                 if (!isPopup && AdBlockUrlFilter.shouldBlock(url, prefs.adBlockEnabled)) {
                     onAdBlocked(1)
-                    return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                    return emptyBlockedResponse(url)
                 }
                 return super.shouldInterceptRequest(view, request)
             }
@@ -764,7 +966,9 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 if (!isPopup) {
                     if (isAuth) {
                         inGoogleLoginFlow = true
-                        quickBar.visibility = View.GONE
+                        floatingBubble.visibility = View.GONE
+                        floatingDashboard.close()
+                        musicMoodBar.visibility = View.GONE
                         topBar.clearSearchFocus()
                         webView.requestFocus(View.FOCUS_DOWN)
                         // If Google landed on myaccount.google.* after successful login, auto-return to YouTube
@@ -778,11 +982,10 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                             inGoogleLoginFlow = false
                             toast("Đăng nhập Google thành công!")
                         }
+                        if (!isInPictureInPictureMode) floatingBubble.visibility = View.VISIBLE
                         if (activeTab == AppTab.HOME) {
-                            quickBar.visibility = View.VISIBLE
                             musicMoodBar.visibility = View.GONE
                         } else if (activeTab == AppTab.MUSIC) {
-                            quickBar.visibility = View.GONE
                             musicMoodBar.visibility = View.VISIBLE
                         }
                         injectEngine()
@@ -866,6 +1069,22 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
 
         target.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val originHost = request.origin?.host?.lowercase() ?: ""
+                val isTrustedYt = AdBlockUrlFilter.isInternalGoogleOrYouTubeHost(originHost)
+                if (isTrustedYt && request.resources.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
+                    mainHandler.post {
+                        try {
+                            request.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
+                        } catch (_: Throwable) {
+                            request.deny()
+                        }
+                    }
+                    return
+                }
+                super.onPermissionRequest(request)
+            }
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -990,7 +1209,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
 
     override fun onSyncConfig() {
         syncAllPreferencesToEngine()
-        refreshQuickChips()
+        syncUiDashboard()
     }
 
     override fun onPickEq() = showEqDialog()
@@ -1024,10 +1243,33 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
 
     private fun syncAllPreferencesToEngine() {
         webView.keepPlayingInBackground = prefs.backgroundPlayEnabled
-        audioEffects.applyPreset(prefs.eqPreset, prefs.loudnessGainMb)
+        audioEffects.applyPreset(prefs.eqPreset, prefs.loudnessGainMb, prefs.stableVolumeEnabled)
         voiceAnnouncer.configure(prefs.voiceTimeIntervalMin, prefs.lowBatteryVoiceAlert)
         applyNightDimmer(prefs.nightDimmerLevel)
+        if (!sleepTimer.isActive()) {
+            evalJs("window.__YTCleanPro && window.__YTCleanPro.setVolumeScale(1.0)")
+        }
         evalJs("window.__YTCleanPro && window.__YTCleanPro.setConfig(${prefs.toJsConfigJson()})")
+    }
+
+    private fun emptyBlockedResponse(url: String?): WebResourceResponse {
+        val isJsonEndpoint = url != null && (
+            url.contains("/youtubei/", ignoreCase = true) ||
+                url.contains("/get_midroll_info", ignoreCase = true) ||
+                url.contains("/api/stats/", ignoreCase = true)
+            )
+        return if (isJsonEndpoint) {
+            WebResourceResponse(
+                "application/json",
+                "utf-8",
+                200,
+                "OK",
+                mapOf("Cache-Control" to "no-store"),
+                ByteArrayInputStream("{}".toByteArray(Charsets.UTF_8))
+            )
+        } else {
+            WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        }
     }
 
     private fun evalJs(js: String) {
@@ -1038,7 +1280,11 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         if (delta <= 0) return
         val updated = prefs.blockedCount + delta
         prefs.blockedCount = updated
-        mainHandler.post { topBar.updateAdCount(updated) }
+        mainHandler.post {
+            topBar.updateAdCount(updated)
+            floatingBubble.updateAdCount(updated)
+            floatingDashboard.updateAdAndTimer(updated, currentTimerLabel)
+        }
     }
 
     override fun onVideoChanged(videoId: String, url: String) {
@@ -1082,15 +1328,19 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         isCurrentlyPlaying = playing
         currentTitle = title
         currentChannel = channel
+        currentPositionMs = positionMs
+        currentDurationMs = durationMs
         if (videoId.isNotBlank()) currentVideoId = videoId
         android.util.Log.i("YTCleanPlay", "playing=$playing pos=${positionMs}ms dur=${durationMs}ms title=$title")
 
         mainHandler.post {
+            audioFocus.setOurPlaybackActive(playing)
             if (playing) audioFocus.requestFocus()
-            playbackService?.updatePlaybackState(playing, title, channel, positionMs, durationMs)
+            playbackService?.updatePlaybackState(playing, title, channel, positionMs, durationMs, currentVideoId)
             riderTab.updateNowPlaying(title, playing, currentSpeedKmh)
-            miniPlayer.update(title, channel, playing)
+            miniPlayer.update(title, channel, playing, positionMs, durationMs, currentVideoId)
             fullMusicPlayer.updatePlayback(playing, title, channel, positionMs, durationMs, currentVideoId)
+            floatingDashboard.updatePlayback(playing, title, channel, positionMs, durationMs, currentVideoId)
             if (isInPictureInPictureMode) {
                 try {
                     setPictureInPictureParams(PipController.buildParams(this, playing))
@@ -1099,29 +1349,85 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
     }
 
+    override fun shouldAllowAutoResume(): Boolean {
+        return audioFocus.shouldAllowAutoResume()
+    }
+
+    override fun onUnexpectedSystemPause() {
+        audioFocus.setOurPlaybackActive(false)
+        if (!audioFocus.shouldAllowAutoResume()) {
+            mainHandler.post {
+                evalJs("window.__YTCleanPro && window.__YTCleanPro.setExternalInterrupt(true, false)")
+            }
+        }
+    }
+
     override fun onMediaPlay() {
         mainHandler.post {
+            audioFocus.setOurPlaybackActive(true)
             audioFocus.requestFocus()
+            if (!sleepTimer.isActive()) {
+                evalJs("window.__YTCleanPro && window.__YTCleanPro.setVolumeScale(1.0)")
+            }
             evalJs("window.__YTCleanPro && window.__YTCleanPro.play()")
         }
     }
 
     override fun onMediaPause() {
+        audioFocus.setOurPlaybackActive(false)
         mainHandler.post { evalJs("window.__YTCleanPro && window.__YTCleanPro.pause()") }
     }
 
     override fun onMediaNext() {
-        mainHandler.post { evalJs("window.__YTCleanPro && window.__YTCleanPro.nextTrack()") }
+        mainHandler.post {
+            val queue = BookmarkAndQueueStore.parseQueue(prefs.queueJson)
+            if (queue.size > 1) {
+                val curUrl = webView.url ?: ""
+                val idx = queue.indexOfFirst {
+                    it.url == curUrl || (currentVideoId.isNotBlank() && it.url.contains(currentVideoId))
+                }
+                if (idx >= 0) {
+                    val nextItem = queue[(idx + 1) % queue.size]
+                    switchTab(if (nextItem.url.contains("music.youtube.com")) AppTab.MUSIC else AppTab.HOME, reloadUrl = nextItem.url)
+                    toast("Tiếp theo: ${nextItem.title}")
+                    return@post
+                }
+            }
+            evalJs("window.__YTCleanPro && window.__YTCleanPro.nextTrack()")
+        }
     }
 
     override fun onMediaPrev() {
-        mainHandler.post { evalJs("window.__YTCleanPro && window.__YTCleanPro.prevTrack()") }
+        mainHandler.post {
+            val queue = BookmarkAndQueueStore.parseQueue(prefs.queueJson)
+            if (queue.size > 1) {
+                val curUrl = webView.url ?: ""
+                val idx = queue.indexOfFirst {
+                    it.url == curUrl || (currentVideoId.isNotBlank() && it.url.contains(currentVideoId))
+                }
+                if (idx >= 0) {
+                    val prevIdx = if (idx - 1 < 0) queue.size - 1 else idx - 1
+                    val prevItem = queue[prevIdx]
+                    switchTab(if (prevItem.url.contains("music.youtube.com")) AppTab.MUSIC else AppTab.HOME, reloadUrl = prevItem.url)
+                    toast("Quay lại bài: ${prevItem.title}")
+                    return@post
+                }
+            }
+            evalJs("window.__YTCleanPro && window.__YTCleanPro.prevTrack()")
+        }
     }
 
     override fun onMediaStop() {
         mainHandler.post {
             evalJs("window.__YTCleanPro && window.__YTCleanPro.pause()")
             audioFocus.abandonFocus()
+        }
+    }
+
+    override fun onMediaSeekTo(positionMs: Long) {
+        val sec = (positionMs / 1000L).coerceAtLeast(0L)
+        mainHandler.post {
+            evalJs("window.__YTCleanPro && window.__YTCleanPro.seekTo($sec)")
         }
     }
 
@@ -1186,7 +1492,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         prefs.backgroundPlayEnabled = true
         prefs.eqPreset = AudioEffectsManager.Preset.WIND_RIDER.id
         syncAllPreferencesToEngine()
-        refreshQuickChips()
+        syncUiDashboard()
         pocketLock.lock()
         toast("Đã bật Bỏ Túi Mát Máy (Audio-Only + Mono 1 tai + EQ Chống Gió + Khóa Túi)")
     }
@@ -1347,7 +1653,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             .setSingleChoiceItems(labels, prefs.eqPreset) { d, idx ->
                 prefs.eqPreset = presets[idx].id
                 audioEffects.applyPreset(prefs.eqPreset, prefs.loudnessGainMb)
-                refreshQuickChips()
+                syncUiDashboard()
                 if (activeTab == AppTab.SETTINGS) refreshSettingsTab()
                 toast("Đã chọn EQ: ${presets[idx].label}")
                 d.dismiss()
@@ -1370,7 +1676,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             .setSingleChoiceItems(labels, curIdx) { d, idx ->
                 prefs.preferredQuality = codes[idx]
                 evalJs("window.__YTCleanPro && window.__YTCleanPro.setQuality('${codes[idx]}')")
-                refreshQuickChips()
+                syncUiDashboard()
                 toast("Đã chọn chất lượng: ${labels[idx].substringBefore(" (")}")
                 d.dismiss()
             }
@@ -1385,7 +1691,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             .setItems(labels) { _, idx ->
                 prefs.playbackRate = speeds[idx]
                 evalJs("window.__YTCleanPro && window.__YTCleanPro.setPlaybackRate(${speeds[idx]})")
-                refreshQuickChips()
+                syncUiDashboard()
                 toast("Tốc độ: ${speeds[idx]}x")
             }
             .show()
@@ -1460,12 +1766,24 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         }
     }
 
-    private fun openFullMusicPlayer() {
+    private var currentPositionMs = 0L
+    private var currentDurationMs = 0L
+
+    private fun openFullMusicPlayer(initialDrawerTab: Int = 0) {
         fullMusicPlayer.bindData(
             BookmarkAndQueueStore.parseQueue(prefs.queueJson),
             BookmarkAndQueueStore.parseRidePlaylists(prefs.quickRidePlaylistsJson),
             prefs.audioOnlyMode
         )
+        fullMusicPlayer.updatePlayback(
+            isCurrentlyPlaying,
+            currentTitle,
+            currentChannel,
+            currentPositionMs,
+            currentDurationMs,
+            currentVideoId
+        )
+        fullMusicPlayer.selectTab(initialDrawerTab)
         fullMusicPlayer.visibility = View.VISIBLE
         fullMusicPlayer.bringToFront()
         pocketLock.bringToFront()
@@ -1499,7 +1817,7 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                 if (AdBlockUrlFilter.isGoogleAuthUrl(u)) return null
                 if (AdBlockUrlFilter.shouldBlock(u, prefs.adBlockEnabled)) {
                     onAdBlocked(1)
-                    return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                    return emptyBlockedResponse(u)
                 }
                 return super.shouldInterceptRequest(view, request)
             }
@@ -1583,6 +1901,11 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
                     toast("Đang bật Khóa Túi — Nhấn giữ 2 giây để mở")
                     return
                 }
+                if (floatingDashboard.isShowing()) {
+                    floatingDashboard.close()
+                    floatingBubble.setOpenState(false)
+                    return
+                }
                 if (fullMusicPlayer.visibility == View.VISIBLE) {
                     fullMusicPlayer.visibility = View.GONE
                     return
@@ -1620,6 +1943,28 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         return null
     }
 
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+        webView.resumeTimers()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (prefs.backgroundPlayEnabled) {
+            webView.onResume()
+            webView.resumeTimers()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (prefs.backgroundPlayEnabled) {
+            webView.onResume()
+            webView.resumeTimers()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val url = extractIncomingUrl(intent)
@@ -1640,7 +1985,13 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
         val vis = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
         topBar.visibility = vis
         bottomNav.visibility = vis
-        quickBar.visibility = if (!isInPictureInPictureMode && (activeTab == AppTab.HOME || activeTab == AppTab.MUSIC)) View.VISIBLE else View.GONE
+        floatingBubble.visibility = if (!isInPictureInPictureMode && !AdBlockUrlFilter.isGoogleAuthUrl(webView.url)) View.VISIBLE else View.GONE
+        if (isInPictureInPictureMode) {
+            floatingDashboard.close()
+            musicMoodBar.visibility = View.GONE
+        } else {
+            musicMoodBar.visibility = if (activeTab == AppTab.MUSIC && !AdBlockUrlFilter.isGoogleAuthUrl(webView.url)) View.VISIBLE else View.GONE
+        }
     }
 
     private fun bindPlaybackService() {
@@ -1697,7 +2048,9 @@ class MainActivity : AppCompatActivity(), JsBridgeListener, MediaControlCallback
             browseWebView?.destroy()
         } catch (_: Throwable) {}
         browseWebView = null
+        miniPlayer.shutdown()
         fullMusicPlayer.shutdown()
+        floatingDashboard.shutdown()
         bgExecutor.shutdownNow()
         super.onDestroy()
     }

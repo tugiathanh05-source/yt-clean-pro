@@ -20,6 +20,7 @@ import com.ytclean.pro.R
  */
 class TopBarView(
     context: Context,
+    private val onBackClick: () -> Unit = {},
     private val onHomeClick: () -> Unit,
     private val onSearchSubmit: (String) -> Unit,
     private val onVoiceClick: () -> Unit,
@@ -41,15 +42,27 @@ class TopBarView(
         setPadding(UiKit.dp(context, 10), UiKit.dp(context, 6), UiKit.dp(context, 10), UiKit.dp(context, 6))
         elevation = UiKit.dp(context, 4).toFloat()
 
-        // Brand Shield Home Button (44dp)
+        // Back Button (1-tap WebView / Tab Back)
+        val backBtn = LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Quay lại"
+            background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_CARD, 19, UiKit.COLOR_BORDER, 1)
+            setOnClickListener { onBackClick() }
+        }
+        backBtn.addView(UiKit.iconView(context, R.drawable.ic_arrow_back, 19, UiKit.COLOR_TEXT_PRIMARY))
+        addView(backBtn, LayoutParams(UiKit.dp(context, 38), UiKit.dp(context, 38)).apply {
+            rightMargin = UiKit.dp(context, 6)
+        })
+
+        // YouTube Premium Brand Crest Home Button (42dp)
         val logoBtn = LinearLayout(context).apply {
             gravity = Gravity.CENTER
             contentDescription = "YT Clean Pro Home"
-            background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_CARD, 12, UiKit.COLOR_ACCENT_GREEN, 1)
+            background = UiKit.premiumGradientBg(context, 12)
             setOnClickListener { onHomeClick() }
         }
-        logoBtn.addView(UiKit.iconView(context, R.drawable.ic_shield, 20, UiKit.COLOR_ACCENT_GREEN))
-        addView(logoBtn, LayoutParams(UiKit.dp(context, 40), UiKit.dp(context, 40)).apply {
+        logoBtn.addView(UiKit.iconView(context, R.drawable.ic_play, 20, android.graphics.Color.WHITE))
+        addView(logoBtn, LayoutParams(UiKit.dp(context, 42), UiKit.dp(context, 36)).apply {
             rightMargin = UiKit.dp(context, 8)
         })
 
@@ -101,7 +114,7 @@ class TopBarView(
             background = UiKit.roundedBg(context, UiKit.COLOR_SURFACE_MUTED, 18)
             setOnClickListener { onVoiceClick() }
         }
-        micBtn.addView(UiKit.iconView(context, R.drawable.ic_mic, 18, UiKit.COLOR_ACCENT_GREEN))
+        micBtn.addView(UiKit.iconView(context, R.drawable.ic_mic, 18, UiKit.COLOR_TEXT_PRIMARY))
         searchPill.addView(micBtn, LayoutParams(UiKit.dp(context, 34), UiKit.dp(context, 34)))
 
         addView(searchPill, LayoutParams(0, UiKit.dp(context, 42), 1f).apply {

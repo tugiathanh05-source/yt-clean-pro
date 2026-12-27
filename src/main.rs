@@ -22,6 +22,7 @@ const BLOCKED_URL_PATTERNS: &[&str] = &[
     "*://*.youtube.com/api/stats/ads*",
     "*://*.youtube.com/ptracking*",
     "*://*.youtube.com/get_midroll_info*",
+    "*://*.youtube.com/youtubei/v1/player/ad_break*",
     "*://*.youtube.com/youtubei/v1/log_event*",
     "*://*.youtube.com/pcs/activeview*",
     "*://*.googlevideo.com/ptracking*",
@@ -164,10 +165,14 @@ fn build_browser_args(url: &str, profile_dir: &Path, debug_port: u16, headless: 
         "--disable-background-networking".to_string(),
         "--disable-component-update".to_string(),
         "--disable-sync".to_string(),
-        "--renderer-process-limit=2".to_string(),
+        "--disable-background-timer-throttling".to_string(),
+        "--disable-renderer-backgrounding".to_string(),
+        "--disable-backgrounding-occluded-windows".to_string(),
+        "--autoplay-policy=no-user-gesture-required".to_string(),
+        "--renderer-process-limit=3".to_string(),
         "--disk-cache-size=52428800".to_string(),
         "--media-cache-size=52428800".to_string(),
-        "--js-flags=--max-old-space-size=384".to_string(),
+        "--js-flags=--max-old-space-size=512".to_string(),
     ];
     if headless {
         args.push("--headless=new".to_string());
@@ -639,7 +644,9 @@ mod tests {
         assert!(args.iter().any(|a| a == "--app=https://www.youtube.com/"));
         assert!(!args.iter().any(|a| a == "--app=about:blank"));
         assert!(args.iter().any(|a| a == "--remote-debugging-port=9222"));
-        assert!(args.iter().any(|a| a == "--renderer-process-limit=2"));
+        assert!(args.iter().any(|a| a == "--renderer-process-limit=3"));
+        assert!(args.iter().any(|a| a == "--autoplay-policy=no-user-gesture-required"));
+        assert!(args.iter().any(|a| a == "--disable-background-timer-throttling"));
         assert!(args.iter().any(|a| a == "--disable-extensions"));
     }
 
