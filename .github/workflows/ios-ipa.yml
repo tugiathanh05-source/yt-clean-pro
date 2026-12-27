@@ -28,12 +28,26 @@ jobs:
         working-directory: ios
         run: |
           node tests/ios_js_engine.test.js
+          plutil -lint Info.plist
+          xcrun simctl list devices available
           DEST_ID=$(xcrun simctl list devices available iPhone | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}' | head -n 1)
-          echo "Using Simulator UDID=$DEST_ID"
-          xcodebuild test \
+          echo "Booting Simulator UDID=$DEST_ID"
+          xcrun simctl boot "$DEST_ID" || true
+          xcrun simctl bootstatus "$DEST_ID" -b
+          xcodebuild build-for-testing \
             -project YTCleanPro.xcodeproj \
             -scheme YTCleanPro \
             -destination "platform=iOS Simulator,id=$DEST_ID" \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY="-"
+          ls -la build/dd/Build/Products/Debug-iphonesimulator/YTCleanPro.app
+          plutil -p build/dd/Build/Products/Debug-iphonesimulator/YTCleanPro.app/Info.plist
+          xcodebuild test-without-building \
+            -project YTCleanPro.xcodeproj \
+            -scheme YTCleanPro \
+            -destination "platform=iOS Simulator,id=$DEST_ID" \
+            -derivedDataPath build/dd \
             CODE_SIGNING_ALLOWED=YES \
             CODE_SIGN_IDENTITY="-"
 
