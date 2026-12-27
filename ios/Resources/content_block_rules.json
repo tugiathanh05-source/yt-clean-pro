@@ -1,7 +1,7 @@
 [
   {
     "trigger": {
-      "url-filter": "^https?://([^/]+\\.)?(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|adservice\\.google\\.com(\\.[a-z]+)?|ads\\.youtube\\.com|imasdk\\.googleapis\\.com|fundingchoicesmessages\\.google\\.com|s0\\.2mdn\\.net)(/|$)"
+      "url-filter": "^https?://([^/]+\\.)?doubleclick\\.net[:/?]"
     },
     "action": {
       "type": "block"
@@ -9,7 +9,135 @@
   },
   {
     "trigger": {
-      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/(pagead|ptracking|get_midroll_info|api/stats/ads|api/stats/qoe\\?adformat|youtubei/v1/log_event|youtubei/v1/ad_break|pcs/activeview|adview|ad_data_204)"
+      "url-filter": "^https?://([^/]+\\.)?googlesyndication\\.com[:/?]"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?googleadservices\\.com[:/?]"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?adservice\\.google\\."
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?ads\\.youtube\\.com[:/?]"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?imasdk\\.googleapis\\.com[:/?]"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?fundingchoicesmessages\\.google\\.com[:/?]"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?s0\\.2mdn\\.net[:/?]"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/pagead"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/ptracking"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/get_midroll_info"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/api/stats/ads"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/api/stats/qoe\\?.*adformat"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/youtubei/v1/log_event"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/youtubei/v1/ad_break"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/pcs/activeview"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/adview"
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?youtube\\.com/ad_data_204"
     },
     "action": {
       "type": "block"
@@ -25,7 +153,63 @@
   },
   {
     "trigger": {
-      "url-filter": "^https?://([^/]+\\.)?(accounts\\.google\\.|accounts\\.youtube\\.com|myaccount\\.google\\.|gds\\.google\\.com|gstatic\\.com|googleusercontent\\.com|sponsor\\.ajay\\.app|returnyoutubedislikeapi\\.com)(/|$)"
+      "url-filter": "^https?://([^/]+\\.)?accounts\\.google\\."
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?accounts\\.youtube\\.com[:/?]"
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?myaccount\\.google\\."
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?gds\\.google\\.com[:/?]"
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?gstatic\\.com[:/?]"
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?googleusercontent\\.com[:/?]"
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?sponsor\\.ajay\\.app[:/?]"
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?returnyoutubedislikeapi\\.com[:/?]"
     },
     "action": {
       "type": "ignore-previous-rules"

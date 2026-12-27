@@ -21,9 +21,12 @@ test("Trusted Types CSP compliance: zero innerHTML/outerHTML assignments", () =>
 test("WKContentRuleList JSON is valid and enforces AdBlock + Auth/ATR allowlist", () => {
   const rules = JSON.parse(rulesRaw);
   assert.strictEqual(Array.isArray(rules), true);
-  assert.strictEqual(rules.length >= 5, true);
+  assert.strictEqual(rules.length >= 20, true);
   assert.strictEqual(rules.some((r) => r.action && r.action.type === "block"), true);
   assert.strictEqual(rules.some((r) => r.action && r.action.type === "ignore-previous-rules"), true);
+  for (const r of rules) {
+    assert.strictEqual(r.trigger["url-filter"].includes("|"), false);
+  }
 });
 
 test("prunePlayerPayload strips adPlacements, playerAds, adSlots, and enforcement modal", () => {
