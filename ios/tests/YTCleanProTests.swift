@@ -26,6 +26,12 @@ final class YTCleanProTests: XCTestCase {
         XCTAssertTrue(AdBlockUrlHelper.isGoogleAuthUrl("https://accounts.google.com/ServiceLogin?service=youtube"))
         XCTAssertTrue(AdBlockUrlHelper.isGoogleAuthUrl("https://accounts.youtube.com/accounts/SetSID"))
         XCTAssertFalse(AdBlockUrlHelper.isGoogleAuthUrl("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
+        XCTAssertTrue(AdBlockUrlHelper.isGoogleSignInEntryUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F"))
+        XCTAssertTrue(AdBlockUrlHelper.isGoogleSignInEntryUrl("https://m.youtube.com/signin"))
+        XCTAssertFalse(AdBlockUrlHelper.isGoogleSignInEntryUrl("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
+        XCTAssertFalse(AdBlockUrlHelper.isReturnedYouTubeSessionUrl("https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F"))
+        XCTAssertFalse(AdBlockUrlHelper.isReturnedYouTubeSessionUrl("https://accounts.youtube.com/accounts/SetSID"))
+        XCTAssertTrue(AdBlockUrlHelper.isReturnedYouTubeSessionUrl("https://m.youtube.com/"))
 
         XCTAssertEqual(AdBlockUrlHelper.extractVideoId("https://m.youtube.com/watch?v=dQw4w9WgXcQ"), "dQw4w9WgXcQ")
         XCTAssertEqual(AdBlockUrlHelper.extractVideoId("https://youtu.be/dQw4w9WgXcQ?t=42"), "dQw4w9WgXcQ")
@@ -36,6 +42,14 @@ final class YTCleanProTests: XCTestCase {
         XCTAssertEqual(
             AudioEnvironmentClassifier.handleInterruption(isBegan: true, shouldResumeOption: false),
             .pauseAndHold
+        )
+        XCTAssertEqual(
+            AudioEnvironmentClassifier.handleInterruption(isBegan: true, shouldResumeOption: false, reasonRaw: 1, wasSuspended: false),
+            .ignore
+        )
+        XCTAssertEqual(
+            AudioEnvironmentClassifier.handleInterruption(isBegan: true, shouldResumeOption: false, reasonRaw: 0, wasSuspended: true),
+            .ignore
         )
         XCTAssertEqual(
             AudioEnvironmentClassifier.handleInterruption(isBegan: false, shouldResumeOption: true),

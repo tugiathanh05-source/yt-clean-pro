@@ -222,5 +222,21 @@
     "action": {
       "type": "ignore-previous-rules"
     }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?consent\\.youtube\\.com[:/?]"
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?ogs\\.google\\.com[:/?]"
+    },
+    "action": {
+      "type": "ignore-previous-rules"
+    }
   }
 ]

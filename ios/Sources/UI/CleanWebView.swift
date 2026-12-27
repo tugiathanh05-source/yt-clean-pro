@@ -33,7 +33,8 @@ enum ContentBlockerLoader {
 @MainActor
 final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     static let safariMobileUA =
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+    static let googleSignInUrl = "https://m.youtube.com/signin"
 
     @Published var isPlaying: Bool = false
     @Published var title: String = "YT Clean Pro"
@@ -48,11 +49,15 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
     @Published var isAuthFlow: Bool = false
     @Published var toastMessage: String? = nil
     @Published var oauthWebView: WKWebView? = nil
+    @Published var oauthPopupWebView: WKWebView? = nil
+    @Published var oauthStatusText: String = "Đăng nhập Google"
 
     private(set) var webView: WKWebView?
     private weak var prefs: AppPrefs?
     private weak var audioSession: AudioSessionManager?
     private var compiledRuleList: WKContentRuleList?
+    private var oauthSawAuthDomain: Bool = false
+    private var oauthOpeningUrl: String = ""
 
     func attach(prefs: AppPrefs, audioSession: AudioSessionManager) {
         self.prefs = prefs
@@ -167,8 +172,9 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
     }
 
     func setExternalInterrupt(_ active: Bool, resumeOnClear: Bool) {
+        let wasPlaying = isPlaying
         evalJs("window.__YTCleanPro && window.__YTCleanPro.setExternalInterrupt(\(active ? "true" : "false"), \(resumeOnClear ? "true" : "false"));")
-        if active {
+        if active && wasPlaying {
             audioSession?.updateNowPlaying(title: title, channel: channel, playing: false, positionMs: positionMs, durationMs: durationMs, videoId: videoId)
             showToast("Đã tạm dừng — cuộc gọi hoặc ứng dụng khác đang phát")
         }
@@ -188,7 +194,7 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
         }
     }
 
-    func refreshCookieLoginState() {
+    func refreshCookieLoginState(completion: ((Bool) -> Void)? = nil) {
         WKWebsiteDataStore.default().httpCookieStore.getAllCookies { [weak self] cookies in
             let loggedIn = cookies.contains { c in
                 (c.domain.contains("youtube.com") || c.domain.contains("google.com")) &&
@@ -196,6 +202,7 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
             }
             Task { @MainActor in
                 self?.isSignedIn = loggedIn
+                completion?(loggedIn)
             }
         }
     }
@@ -213,16 +220,67 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
         }
     }
 
-    func openGoogleSignInSheet() {
+    func openGoogleSignInSheet(initialUrl: String = WebPlayerStore.googleSignInUrl) {
+        if oauthWebView != nil, oauthOpeningUrl == initialUrl { return }
+        oauthOpeningUrl = initialUrl
+        oauthSawAuthDomain = AdBlockUrlHelper.isGoogleAuthUrl(initialUrl)
+        oauthPopupWebView = nil
+        oauthStatusText = "Đang mở trang đăng nhập Google..."
+
+        // Pure, isolated WKWebView with zero JS bridges and zero content blockers (prevents Google WebView blocks)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.allowsInlineMediaPlayback = true
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
+        config.userContentController = WKUserContentController()
+
         let popup = WKWebView(frame: .zero, configuration: config)
         popup.customUserAgent = Self.safariMobileUA
+        popup.backgroundColor = .black
         popup.navigationDelegate = self
-        if let url = URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F") {
-            popup.load(URLRequest(url: url))
-        }
+        popup.uiDelegate = self
+        let target = URL(string: initialUrl) ?? URL(string: Self.googleSignInUrl)!
+        popup.load(URLRequest(url: target))
         oauthWebView = popup
+    }
+
+    func reloadOAuthSheet() {
+        oauthStatusText = "Đang tải lại..."
+        (oauthPopupWebView ?? oauthWebView)?.reload()
+    }
+
+    func resetOAuthSessionCookies() {
+        oauthStatusText = "Đang xóa phiên cũ..."
+        oauthSawAuthDomain = false
+        oauthPopupWebView = nil
+        let store = WKWebsiteDataStore.default()
+        store.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { records in
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), for: records) {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.isSignedIn = false
+                    if let url = URL(string: Self.googleSignInUrl) {
+                        self.oauthWebView?.load(URLRequest(url: url))
+                    }
+                    self.oauthStatusText = "Phiên mới — mời đăng nhập"
+                }
+            }
+        }
+    }
+
+    func closeOAuthSheetAndSync(forceReloadMain: Bool = false) {
+        oauthPopupWebView = nil
+        oauthWebView = nil
+        oauthOpeningUrl = ""
+        refreshCookieLoginState { [weak self] signedIn in
+            guard let self else { return }
+            if signedIn || forceReloadMain {
+                self.loadUrl("https://m.youtube.com/")
+                if signedIn {
+                    self.showToast("Đăng nhập Google thành công!")
+                }
+            }
+        }
     }
 
     // MARK: - WKScriptMessageHandler
@@ -249,6 +307,7 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
                 self.showToast("SponsorBlock: Đã tua qua \(cat)")
             case "playbackState":
                 let playing = (body["playing"] as? Bool) ?? false
+                let wasPlaying = self.isPlaying
                 let t = (body["title"] as? String) ?? "YT Clean Pro"
                 let c = (body["channel"] as? String) ?? "YouTube"
                 let pos = (body["positionMs"] as? Int64) ?? Int64((body["positionMs"] as? Int) ?? 0)
@@ -260,7 +319,7 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
                 self.positionMs = pos
                 self.durationMs = dur
                 if !vid.isEmpty { self.videoId = vid }
-                if playing { self.audioSession?.activateAudioSession() }
+                if playing && !wasPlaying { self.audioSession?.activateAudioSession() }
                 self.audioSession?.updateNowPlaying(title: t, channel: c, playing: playing, positionMs: pos, durationMs: dur, videoId: self.videoId)
             default:
                 break
@@ -289,15 +348,38 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
     }
 
     // MARK: - WKNavigationDelegate & WKUIDelegate
+    nonisolated func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        Task { @MainActor in
+            let urlStr = webView.url?.absoluteString ?? ""
+            if webView === self.oauthWebView || webView === self.oauthPopupWebView {
+                if AdBlockUrlHelper.isGoogleAuthUrl(urlStr) {
+                    self.oauthSawAuthDomain = true
+                    self.oauthStatusText = "Đang xác thực Google..."
+                }
+            }
+        }
+    }
+
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
             let urlStr = webView.url?.absoluteString ?? ""
-            if webView === self.oauthWebView {
-                self.refreshCookieLoginState()
-                if urlStr.contains("youtube.com") || urlStr.contains("myaccount.google.") {
-                    self.oauthWebView = nil
-                    self.loadUrl("https://m.youtube.com/")
-                    self.showToast("Đăng nhập Google thành công!")
+            if webView === self.oauthWebView || webView === self.oauthPopupWebView {
+                if AdBlockUrlHelper.isGoogleAuthUrl(urlStr) {
+                    self.oauthSawAuthDomain = true
+                }
+                self.refreshCookieLoginState { [weak self] signedIn in
+                    guard let self else { return }
+                    let hostLower = URL(string: urlStr)?.host?.lowercased() ?? ""
+                    let returnedYt = AdBlockUrlHelper.isReturnedYouTubeSessionUrl(urlStr)
+                    let landedAccount = hostLower.hasPrefix("myaccount.google.")
+                    if signedIn {
+                        self.oauthStatusText = "Đăng nhập thành công!"
+                        if self.oauthSawAuthDomain && (returnedYt || landedAccount) {
+                            self.closeOAuthSheetAndSync(forceReloadMain: true)
+                        }
+                    } else if AdBlockUrlHelper.isGoogleAuthUrl(urlStr) {
+                        self.oauthStatusText = "Đăng nhập Google"
+                    }
                 }
                 return
             }
@@ -318,7 +400,34 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
         let urlStr = navigationAction.request.url?.absoluteString ?? ""
-        if urlStr.hasPrefix("http://") || urlStr.hasPrefix("https://") {
+        let scheme = navigationAction.request.url?.scheme?.lowercased() ?? ""
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+
+        if webView === self.oauthWebView || webView === self.oauthPopupWebView {
+            if scheme == "http" || scheme == "https" {
+                decisionHandler(.allow)
+            } else {
+                // Handle youtube:// or intent:// handoff at the end of Google login cleanly inside app
+                Task { @MainActor in
+                    self.refreshCookieLoginState { signedIn in
+                        if signedIn {
+                            self.closeOAuthSheetAndSync(forceReloadMain: true)
+                        }
+                    }
+                }
+                decisionHandler(.cancel)
+            }
+            return
+        }
+
+        if scheme == "http" || scheme == "https" {
+            if isMainFrame && AdBlockUrlHelper.isGoogleSignInEntryUrl(urlStr) {
+                decisionHandler(.cancel)
+                Task { @MainActor in
+                    self.openGoogleSignInSheet(initialUrl: urlStr)
+                }
+                return
+            }
             if let host = navigationAction.request.url?.host,
                !AdBlockUrlHelper.isInternalGoogleOrYouTubeHost(host),
                navigationAction.navigationType == .linkActivated {
@@ -342,13 +451,42 @@ final class WebPlayerStore: NSObject, ObservableObject, WKScriptMessageHandler, 
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
+        if webView === self.oauthWebView || webView === self.oauthPopupWebView {
+            let child = WKWebView(frame: .zero, configuration: configuration)
+            child.customUserAgent = Self.safariMobileUA
+            child.backgroundColor = .black
+            child.navigationDelegate = self
+            child.uiDelegate = self
+            Task { @MainActor in
+                self.oauthPopupWebView = child
+            }
+            return child
+        }
         if navigationAction.targetFrame == nil {
             let req = navigationAction.request
+            let urlStr = req.url?.absoluteString ?? ""
             Task { @MainActor in
-                webView.load(req)
+                if AdBlockUrlHelper.isGoogleSignInEntryUrl(urlStr) {
+                    self.openGoogleSignInSheet(initialUrl: urlStr)
+                } else {
+                    webView.load(req)
+                }
             }
         }
         return nil
+    }
+
+    nonisolated func webViewDidClose(_ webView: WKWebView) {
+        Task { @MainActor in
+            if webView === self.oauthPopupWebView {
+                self.oauthPopupWebView = nil
+                self.refreshCookieLoginState { signedIn in
+                    if signedIn && self.oauthSawAuthDomain {
+                        self.closeOAuthSheetAndSync(forceReloadMain: true)
+                    }
+                }
+            }
+        }
     }
 }
 

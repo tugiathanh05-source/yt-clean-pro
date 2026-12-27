@@ -50,11 +50,22 @@ test("pickNextVideoHref chooses distinct next track and avoids same video", () =
   assert.strictEqual(engine.pickNextVideoHref(["/watch?v=dQw4w9WgXcQ"], "dQw4w9WgXcQ"), "");
 });
 
-test("iOS WebKit hooks (webkitSetPresentationMode, setExternalInterrupt, WebAudio compressor) present", () => {
+test("iOS WebKit hooks (webkitSetPresentationMode, setExternalInterrupt, WebAudio compressor, switchAnotherVideo) present", () => {
   assert.strictEqual(engineSource.includes("webkitSetPresentationMode"), true);
   assert.strictEqual(engineSource.includes("setExternalInterrupt("), true);
+  assert.strictEqual(engineSource.includes("switchAnotherVideo()"), true);
+  assert.strictEqual(engineSource.includes("recentSkippedVids"), true);
   assert.strictEqual(engineSource.includes("createDynamicsCompressor"), true);
   assert.strictEqual(engineSource.includes('setPlaybackQualityRange("tiny"'), true);
+});
+
+test("iOS transport UI replaced 10s seek buttons with switch-video buttons", () => {
+  const dashSrc = fs.readFileSync(path.join(__dirname, "..", "Sources", "UI", "FloatingDashboardOverlay.swift"), "utf8");
+  const fullSrc = fs.readFileSync(path.join(__dirname, "..", "Sources", "UI", "FullMusicPlayerView.swift"), "utf8");
+  assert.strictEqual(dashSrc.includes("10s"), false);
+  assert.strictEqual(dashSrc.includes("Video khác"), true);
+  assert.strictEqual(fullSrc.includes("10s"), false);
+  assert.strictEqual(fullSrc.includes("Video khác"), true);
 });
 
 console.log(`ALL ${passed}/${passed} iOS JS ENGINE TESTS PASSED`);

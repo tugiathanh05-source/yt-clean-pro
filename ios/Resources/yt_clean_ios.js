@@ -237,6 +237,7 @@
     explicitPauseUntil: 0,
     adMutedByUs: false,
     lastAutoNextAt: 0,
+    recentSkippedVids: [],
     autoResumeTimes: [],
     guardedVideos: typeof WeakSet !== "undefined" ? new WeakSet() : null,
     audioCtx: null,
@@ -689,6 +690,11 @@
     const vid = extractVideoId(window.location.href);
 
     if (vid && vid !== state.lastVideoId) {
+      if (state.lastVideoId) {
+        if (!state.recentSkippedVids) state.recentSkippedVids = [];
+        state.recentSkippedVids.push(state.lastVideoId);
+        if (state.recentSkippedVids.length > 6) state.recentSkippedVids.shift();
+      }
       state.lastVideoId = vid;
       state.videoChangedAt = Date.now();
       state.observedPlaybackForVid = "";
@@ -696,6 +702,7 @@
       state.segments = [];
       state.loopA = null;
       state.loopB = null;
+      state.externalInterrupted = false;
       postToNative("videoChanged", { videoId: vid, url: window.location.href });
     }
 
@@ -990,9 +997,9 @@
       const v = getActiveVideo();
       if (v) v.loop = !!enabled;
     },
-    nextTrack() {
+    nextTrack(forceUser) {
       const now = Date.now();
-      if (now - (state.lastAutoNextAt || 0) < 1200) return false;
+      if (!forceUser && now - (state.lastAutoNextAt || 0) < 1200) return false;
       state.lastAutoNextAt = now;
       const isVisible = (el) => Boolean(el && (el.offsetParent !== null || el.closest && el.closest("ytmusic-player-bar")));
       const curVid = extractVideoId(window.location.href) || state.lastVideoId;
@@ -1001,6 +1008,32 @@
         if (nextShort) { nextShort.click(); return true; }
         window.scrollBy({ top: window.innerHeight || 700, behavior: "smooth" });
         return true;
+      }
+      const linkNodes = document.querySelectorAll(
+        'ytm-compact-autoplay-renderer a[href*="/watch?v="], ' +
+        'ytm-playlist-panel-video-renderer[selected] + ytm-playlist-panel-video-renderer a[href*="/watch?v="], ' +
+        'ytm-video-with-context-renderer a[href*="/watch?v="], ' +
+        'ytm-compact-video-renderer a[href*="/watch?v="], ' +
+        'yt-lockup-view-model a[href*="/watch?v="], a[href^="/watch?v="]'
+      );
+      if (forceUser) {
+        const recent = new Set(state.recentSkippedVids || []);
+        const freshHrefs = [];
+        for (let i = 0; i < linkNodes.length; i++) {
+          const h = linkNodes[i].getAttribute("href") || linkNodes[i].href;
+          if (!h) continue;
+          const v = extractVideoId(h.startsWith("http") ? h : "https://m.youtube.com" + h);
+          if (v && v !== curVid && !recent.has(v)) freshHrefs.push(h);
+        }
+        const pickedFresh = pickNextVideoHref(freshHrefs, curVid);
+        if (pickedFresh) {
+          for (let i = 0; i < linkNodes.length; i++) {
+            const h = linkNodes[i].getAttribute("href") || linkNodes[i].href;
+            if (h === pickedFresh) { linkNodes[i].click(); return true; }
+          }
+          window.location.href = pickedFresh;
+          return true;
+        }
       }
       const priorityBtns = [
         document.querySelector(".ytp-autonav-endscreen-upnext-play-button"),
@@ -1017,13 +1050,6 @@
           return true;
         }
       }
-      const linkNodes = document.querySelectorAll(
-        'ytm-compact-autoplay-renderer a[href*="/watch?v="], ' +
-        'ytm-playlist-panel-video-renderer[selected] + ytm-playlist-panel-video-renderer a[href*="/watch?v="], ' +
-        'ytm-video-with-context-renderer a[href*="/watch?v="], ' +
-        'ytm-compact-video-renderer a[href*="/watch?v="], ' +
-        'yt-lockup-view-model a[href*="/watch?v="], a[href^="/watch?v="]'
-      );
       const hrefs = [];
       for (let i = 0; i < linkNodes.length; i++) {
         const h = linkNodes[i].getAttribute("href") || linkNodes[i].href;
@@ -1043,6 +1069,9 @@
         try { mp.nextVideo(); return true; } catch (_) {}
       }
       return false;
+    },
+    switchAnotherVideo() {
+      return this.nextTrack(true);
     },
     prevTrack() {
       if (isShortsPage()) {

@@ -1,4 +1,5 @@
 import AVFoundation
+import CallKit
 import CoreLocation
 import CoreMotion
 import Foundation
@@ -12,8 +13,17 @@ enum AudioInterruptionAction: Equatable {
 }
 
 enum AudioEnvironmentClassifier {
-    static func handleInterruption(isBegan: Bool, shouldResumeOption: Bool) -> AudioInterruptionAction {
+    static func handleInterruption(
+        isBegan: Bool,
+        shouldResumeOption: Bool,
+        reasonRaw: UInt = 0,
+        wasSuspended: Bool = false
+    ) -> AudioInterruptionAction {
         if isBegan {
+            // Reason raw 1 = AVAudioSession.InterruptionReason.appWasSuspended; also ignore wasSuspended=true
+            if wasSuspended || reasonRaw == 1 {
+                return .ignore
+            }
             return .pauseAndHold
         }
         return .clearAllowResume(shouldResumeOption)
@@ -35,12 +45,16 @@ final class AudioSessionManager: NSObject {
     var onExternalInterruptChanged: ((Bool, Bool) -> Void)?
 
     private var remoteConfigured = false
+    private var categoryConfigured = false
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+    private let callObserver = CXCallObserver()
+    private var interruptConfirmTask: Task<Void, Never>?
+    private var isExternalInterrupted = false
     private var lastArtworkVid = ""
     private var lastArtwork: MPMediaItemArtwork?
 
     func configureSessionAndRemoteCommands() {
-        activateAudioSession()
+        ensurePlaybackCategory()
         if !remoteConfigured {
             remoteConfigured = true
             setupRemoteCommandCenter()
@@ -48,12 +62,24 @@ final class AudioSessionManager: NSObject {
         }
     }
 
-    func activateAudioSession() {
+    func ensurePlaybackCategory() {
+        guard !categoryConfigured else { return }
+        categoryConfigured = true
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .default, options: [])
-            try session.setActive(true)
+            // Let WKWebView's WebContent process co-manage playback without repeatedly stealing focus via setActive(true)
+            try session.setCategory(.playback, mode: .moviePlayback, options: [])
         } catch {}
+    }
+
+    func activateAudioSession() {
+        ensurePlaybackCategory()
+        let session = AVAudioSession.sharedInstance()
+        if !session.isOtherAudioPlaying {
+            do {
+                try session.setActive(true)
+            } catch {}
+        }
     }
 
     private func setupRemoteCommandCenter() {
@@ -94,6 +120,13 @@ final class AudioSessionManager: NSObject {
         }
     }
 
+    private func hasActiveSystemCallOrOtherAudio() -> Bool {
+        if callObserver.calls.contains(where: { !$0.hasEnded }) {
+            return true
+        }
+        return AVAudioSession.sharedInstance().isOtherAudioPlaying
+    }
+
     private func setupNotifications() {
         let nc = NotificationCenter.default
         let intObs = nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -102,28 +135,40 @@ final class AudioSessionManager: NSObject {
                   let type = AVAudioSession.InterruptionType(rawValue: typeVal) else { return }
             let optVal = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
             let opts = AVAudioSession.InterruptionOptions(rawValue: optVal)
+            var reasonRaw: UInt = 0
+            if #available(iOS 14.5, *), let r = info[AVAudioSessionInterruptionReasonKey] as? UInt {
+                reasonRaw = r
+            }
+            let wasSuspended = (info["AVAudioSessionInterruptionWasSuspendedKey"] as? Bool) ?? false
             let action = AudioEnvironmentClassifier.handleInterruption(
                 isBegan: type == .began,
-                shouldResumeOption: opts.contains(.shouldResume)
+                shouldResumeOption: opts.contains(.shouldResume),
+                reasonRaw: reasonRaw,
+                wasSuspended: wasSuspended
             )
             Task { @MainActor in
+                guard let self else { return }
                 switch action {
                 case .pauseAndHold:
-                    self?.onExternalInterruptChanged?(true, false)
-                case .clearAllowResume:
-                    self?.onExternalInterruptChanged?(false, false)
+                    self.interruptConfirmTask?.cancel()
+                    self.interruptConfirmTask = Task { @MainActor [weak self] in
+                        // Debounce 180ms to filter out transient WKWebView WebContent audio-session handoffs at launch
+                        try? await Task.sleep(nanoseconds: 180_000_000)
+                        guard !Task.isCancelled, let self else { return }
+                        if self.hasActiveSystemCallOrOtherAudio() || UIApplication.shared.applicationState != .active {
+                            self.isExternalInterrupted = true
+                            self.onExternalInterruptChanged?(true, false)
+                        }
+                    }
+                case .clearAllowResume(let canResume):
+                    self.interruptConfirmTask?.cancel()
+                    self.interruptConfirmTask = nil
+                    if self.isExternalInterrupted {
+                        self.isExternalInterrupted = false
+                        self.onExternalInterruptChanged?(false, canResume)
+                    }
                 case .ignore:
                     break
-                }
-            }
-        }
-        let secObs = nc.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil, queue: .main) { [weak self] note in
-            guard let info = note.userInfo,
-                  let typeVal = info[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
-                  let hint = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: typeVal) else { return }
-            Task { @MainActor in
-                if hint == .begin {
-                    self?.onExternalInterruptChanged?(true, false)
                 }
             }
         }
@@ -134,7 +179,7 @@ final class AudioSessionManager: NSObject {
                 Task { @MainActor in self?.onRemotePause?() }
             }
         }
-        observers = [intObs, secObs, routeObs]
+        observers = [intObs, routeObs]
     }
 
     func updateNowPlaying(title: String, channel: String, playing: Bool, positionMs: Int64, durationMs: Int64, videoId: String) {

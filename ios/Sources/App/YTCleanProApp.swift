@@ -220,7 +220,7 @@ struct RootShellView: View {
                             onSaveBookmark: { saveCurrentBookmark() },
                             onAddQueue: { addCurrentToQueue() },
                             onPrev: { handleMediaPrev() },
-                            onNext: { handleMediaNext() },
+                            onNext: { handleSwitchAnotherVideo() },
                             onOpenAdvancedSettings: { activeTab = .settings },
                             onDismiss: { showDashboard = false }
                         )
@@ -233,7 +233,7 @@ struct RootShellView: View {
                         store: store,
                         initialTab: fullPlayerInitialTab,
                         onPrev: { handleMediaPrev() },
-                        onNext: { handleMediaNext() },
+                        onNext: { handleSwitchAnotherVideo() },
                         onJumpAhead: {
                             store.evalJs("window.__YTCleanPro && window.__YTCleanPro.jumpAhead();")
                             store.showToast("⚡ Điểm hay (Jump Ahead)")
@@ -320,9 +320,17 @@ struct RootShellView: View {
             }
             Button("Hủy", role: .cancel) {}
         }
-        .sheet(isPresented: Binding(get: { store.oauthWebView != nil }, set: { if !$0 { store.oauthWebView = nil } })) {
-            if let popup = store.oauthWebView {
-                OAuthWebSheetView(webView: popup) { store.oauthWebView = nil }
+        .sheet(isPresented: Binding(get: { store.oauthWebView != nil }, set: { if !$0 { store.closeOAuthSheetAndSync(forceReloadMain: store.isSignedIn) } })) {
+            if let authWv = store.oauthWebView {
+                OAuthWebSheetView(
+                    webView: authWv,
+                    popupWebView: store.oauthPopupWebView,
+                    statusText: store.oauthStatusText,
+                    onReload: { store.reloadOAuthSheet() },
+                    onResetSession: { store.resetOAuthSessionCookies() },
+                    onDismissPopup: { store.oauthPopupWebView = nil },
+                    onClose: { store.closeOAuthSheetAndSync(forceReloadMain: true) }
+                )
             }
         }
         .fileExporter(isPresented: $showExporter, document: exportDoc, contentType: .json, defaultFilename: "yt-clean-pro-backup") { res in
@@ -382,6 +390,19 @@ struct RootShellView: View {
         store.evalJs("window.__YTCleanPro && window.__YTCleanPro.nextTrack();")
     }
 
+    private func handleSwitchAnotherVideo() {
+        let queue = BookmarkAndQueueStore.parseQueue(prefs.queueJson)
+        if queue.count > 1,
+           let idx = queue.firstIndex(where: { $0.url == store.currentUrl || (!store.videoId.isEmpty && $0.url.contains(store.videoId)) }) {
+            let nextItem = queue[(idx + 1) % queue.count]
+            store.loadUrl(nextItem.url)
+            store.showToast("Video khác: \(nextItem.title)")
+            return
+        }
+        store.evalJs("window.__YTCleanPro && window.__YTCleanPro.switchAnotherVideo();")
+        store.showToast("Đang chuyển sang video khác")
+    }
+
     private func handleMediaPrev() {
         let queue = BookmarkAndQueueStore.parseQueue(prefs.queueJson)
         if queue.count > 1,
@@ -438,10 +459,88 @@ struct RootShellView: View {
     }
 }
 
-struct OAuthWebSheetView: UIViewRepresentable {
+struct OAuthWebSheetView: View {
     let webView: WKWebView
+    let popupWebView: WKWebView?
+    let statusText: String
+    let onReload: () -> Void
+    let onResetSession: () -> Void
+    let onDismissPopup: () -> Void
     let onClose: () -> Void
 
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button(action: onClose) {
+                    Text("✕ Quay lại")
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundColor(YTTheme.accentGreen)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(YTTheme.surfaceCard)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(YTTheme.accentGreen, lineWidth: 1))
+                }
+
+                Text(statusText)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+
+                Button(action: onReload) {
+                    Text("Thử lại")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(YTTheme.surfaceCard)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(YTTheme.border, lineWidth: 1))
+                }
+
+                Button(action: onResetSession) {
+                    Text("Phiên mới")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.yellow)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(YTTheme.surfaceCard)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.yellow.opacity(0.6), lineWidth: 1))
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background(YTTheme.bgSurface)
+            .overlay(Rectangle().fill(YTTheme.divider).frame(height: 1), alignment: .bottom)
+
+            ZStack {
+                WebViewContainer(webView: webView)
+                if let pop = popupWebView {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("Cửa sổ xác thực Google")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundColor(.white)
+                            Spacer()
+                            Button("Đóng cửa sổ", action: onDismissPopup)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(YTTheme.accentRedSoft)
+                        }
+                        .padding(10)
+                        .background(YTTheme.bgSurface)
+                        WebViewContainer(webView: pop)
+                    }
+                }
+            }
+        }
+        .background(YTTheme.bgAmoled)
+    }
+}
+
+private struct WebViewContainer: UIViewRepresentable {
+    let webView: WKWebView
     func makeUIView(context: Context) -> WKWebView { webView }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }

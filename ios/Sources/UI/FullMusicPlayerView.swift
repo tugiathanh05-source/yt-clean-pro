@@ -204,9 +204,9 @@ struct FullMusicPlayerView: View {
 
     private var jumpSeekRow: some View {
         HStack(spacing: 10) {
-            pillControl("-10s") { store.evalJs("window.__YTCleanPro && window.__YTCleanPro.seekBy(-10);") }
+            pillControl("|◀ Video trước") { onPrev() }
             pillControl("⚡ Điểm hay") { onJumpAhead() }
-            pillControl("+10s") { store.evalJs("window.__YTCleanPro && window.__YTCleanPro.seekBy(10);") }
+            pillControl("Video khác ▶|") { onNext() }
         }
     }
 

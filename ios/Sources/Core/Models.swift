@@ -117,23 +117,54 @@ enum AdBlockUrlHelper {
               let url = URL(string: raw), let host = url.host?.lowercased() else {
             return false
         }
-        let lower = raw.lowercased()
+        let pathLower = url.path.lowercased()
         return host.hasPrefix("accounts.google.") ||
             host.contains(".accounts.google.") ||
             host == "accounts.youtube.com" ||
             host.hasPrefix("myaccount.google.") ||
             host.hasPrefix("gds.google.") ||
             host.hasPrefix("consent.google.") ||
+            host == "consent.youtube.com" ||
             host == "gstatic.com" ||
             host.hasSuffix(".gstatic.com") ||
             host == "apis.google.com" ||
-            (host.contains(".google.") && (
-                lower.contains("/servicelogin") ||
-                lower.contains("/checkcookie") ||
-                lower.contains("/setsid") ||
-                lower.contains("/signin") ||
-                lower.contains("/o/oauth")
+            host == "withgoogle.com" ||
+            host.hasSuffix(".withgoogle.com") ||
+            host == "recaptcha.net" ||
+            host.hasSuffix(".recaptcha.net") ||
+            ((host == "youtube.com" || host.hasSuffix(".youtube.com") || host.contains(".google.")) && (
+                pathLower.contains("/servicelogin") ||
+                pathLower.contains("/checkcookie") ||
+                pathLower.contains("/setsid") ||
+                pathLower.hasPrefix("/signin") ||
+                pathLower.contains("/o/oauth")
             ))
+    }
+
+    static func isGoogleSignInEntryUrl(_ urlString: String?) -> Bool {
+        guard let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let url = URL(string: raw), let host = url.host?.lowercased() else {
+            return false
+        }
+        let pathLower = url.path.lowercased()
+        if host.hasPrefix("accounts.google.") || host.contains(".accounts.google.") || host == "accounts.youtube.com" {
+            return !pathLower.contains("/logout")
+        }
+        if host == "youtube.com" || host.hasSuffix(".youtube.com") {
+            return pathLower == "/signin" || pathLower.hasPrefix("/signin/") || pathLower.contains("/servicelogin")
+        }
+        return false
+    }
+
+    static func isReturnedYouTubeSessionUrl(_ urlString: String?) -> Bool {
+        guard let raw = urlString?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let url = URL(string: raw), let host = url.host?.lowercased() else {
+            return false
+        }
+        let pathLower = url.path.lowercased()
+        let isYtContentHost = host == "m.youtube.com" || host == "www.youtube.com" || host == "music.youtube.com" || host == "youtube.com"
+        guard isYtContentHost else { return false }
+        return !pathLower.hasPrefix("/signin") && !pathLower.contains("/servicelogin") && !pathLower.contains("/logout") && !pathLower.contains("checkcookie")
     }
 
     static func isInternalGoogleOrYouTubeHost(_ host: String) -> Bool {
@@ -147,7 +178,12 @@ enum AdBlockUrlHelper {
             h == "gstatic.com" ||
             h.hasSuffix(".gstatic.com") ||
             h.hasSuffix(".googleapis.com") ||
-            h.hasSuffix(".googleusercontent.com")
+            h.hasSuffix(".googleusercontent.com") ||
+            h == "withgoogle.com" ||
+            h.hasSuffix(".withgoogle.com") ||
+            h == "recaptcha.net" ||
+            h.hasSuffix(".recaptcha.net") ||
+            h.hasSuffix(".ggpht.com")
     }
 
     static func extractVideoId(_ urlStr: String?) -> String {

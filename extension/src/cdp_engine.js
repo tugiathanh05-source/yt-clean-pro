@@ -1697,9 +1697,12 @@
         npGrid.appendChild(b);
         return b;
       };
-      addCtrlBtn(null, "⟲ 10s", () => {
-        const v = getVideoElement();
-        if (v) v.currentTime = Math.max(0, (v.currentTime || 0) - 10);
+      addCtrlBtn(null, "|◀ Trước", () => {
+        const pb = document.querySelector && (document.querySelector("ytmusic-player-bar .previous-button") || document.querySelector(".ytp-prev-button"));
+        const mp = getPlayerElement();
+        if (pb && pb.getAttribute("aria-disabled") !== "true") pb.click();
+        else if (mp && typeof mp.previousVideo === "function") { try { mp.previousVideo(); } catch (_) {} }
+        else if (window.history && window.history.length > 1) window.history.back();
       });
       addCtrlBtn("ytc-np-pp", "▶ Phát", () => {
         const v = getVideoElement();
@@ -1708,9 +1711,17 @@
           else v.pause();
         }
       });
-      addCtrlBtn(null, "10s ⟳", () => {
-        const v = getVideoElement();
-        if (v) v.currentTime = (v.currentTime || 0) + 10;
+      addCtrlBtn(null, "Video khác", () => {
+        const cur = getCurrentVideoId() || "";
+        const nodes = document.querySelectorAll ? document.querySelectorAll('ytd-compact-video-renderer a[href*="/watch?v="], ytm-compact-video-renderer a[href*="/watch?v="], ytd-rich-item-renderer a[href*="/watch?v="], a[href*="/watch?v="]') : [];
+        for (let i = 0; i < nodes.length; i++) {
+          const href = nodes[i].getAttribute && (nodes[i].getAttribute("href") || nodes[i].href);
+          if (href && href.includes("/watch?v=") && (!cur || !href.includes("v=" + cur))) {
+            nodes[i].click();
+            return;
+          }
+        }
+        advanceToNextVideo(true);
       });
       addCtrlBtn(null, "Tiếp ▶|", () => advanceToNextVideo(true));
       npCard.appendChild(npGrid);

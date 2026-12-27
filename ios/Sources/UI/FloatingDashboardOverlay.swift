@@ -205,12 +205,11 @@ struct FloatingDashboardOverlay: View {
                 .frame(height: 4)
 
                 HStack(spacing: 6) {
-                    transportBtn("⟲ 10s") { store.evalJs("window.__YTCleanPro && window.__YTCleanPro.seekBy(-10)") }
+                    transportBtn("|◀ Trước") { callbacks.onPrev() }
                     transportBtn(store.isPlaying ? "⏸ Dừng" : "▶ Phát") {
                         store.evalJs("window.__YTCleanPro && window.__YTCleanPro.togglePlayPause()")
                     }
-                    transportBtn("10s ⟳") { store.evalJs("window.__YTCleanPro && window.__YTCleanPro.seekBy(10)") }
-                    transportBtn("Tiếp ▶|") { callbacks.onNext() }
+                    transportBtn("Video khác ▶|") { callbacks.onNext() }
                 }
 
                 Button {
