@@ -43,4 +43,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ytclean.pro.ios.tests
+        GENERATE_INFOPLIST_FILE: "YES"
         DEVELOPMENT_TEAM: ""
